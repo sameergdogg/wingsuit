@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SuitCore
 import SwiftUI
 
 /// A yes-or-no the user is being asked. `remember` adds an Always button.
@@ -8,8 +9,6 @@ struct Approval: Equatable {
     var what: String
     var remember = false
 }
-
-enum Answer { case no, yes, always }
 
 @MainActor
 final class ChatModel: ObservableObject {

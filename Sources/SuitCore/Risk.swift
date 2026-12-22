@@ -15,6 +15,37 @@ public enum Verdict: Equatable, Sendable {
     case refuse(String)
 }
 
+/// How a card ended. Only a click on Allow is a yes. A card nobody answered isn't one, but it isn't the
+/// user's no either, and saying so would make an agent give up for good on somebody who was getting coffee.
+public enum Answer: String, Sendable, CaseIterable {
+    case no, yes, always
+    case silence, locked
+
+    public var allowed: Bool { self == .yes || self == .always }
+
+    public static let lockedText = "The Mac's screen is locked, so nobody can press Allow and no app can be used. Tell the user, and try again once they have unlocked it."
+
+    /// What to tell an agent that was not let in, or nil if it was.
+    public func door(_ agent: String) -> String? {
+        switch self {
+        case .yes, .always: nil
+        case .no: "The user said no to letting \(agent) use the Mac. Don't try again unless they ask for it."
+        case .silence: "Nobody answered the card asking to let \(agent) use the Mac, so it closed. That isn't a no: the user may be away. Tell them you need it, and try again when they are back."
+        case .locked: Self.lockedText
+        }
+    }
+
+    /// What to tell Claude about a step that needed a yes, or nil if it got one.
+    public func step(_ what: String) -> String? {
+        switch self {
+        case .yes, .always: nil
+        case .no: "The user declined: \(what). Stop here and ask what they'd like instead."
+        case .silence: "Nobody answered the card for this step: \(what). It was not done. Stop here and say what is waiting for their OK."
+        case .locked: Self.lockedText
+        }
+    }
+}
+
 /// The app an action lands in.
 public struct AppFacts: Sendable, Equatable {
     public var name: String

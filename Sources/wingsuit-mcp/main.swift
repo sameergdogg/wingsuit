@@ -137,6 +137,15 @@ func finish(_ r: Reply) -> Never {
 func object(_ pairs: [(String, JSON?)]) -> JSON { .object(Dictionary(uniqueKeysWithValues: pairs.compactMap { k, v in v.map { (k, $0) } })) }
 
 /// What follows the command, without the options and their values.
+/// Somebody watching a terminal should know why nothing is happening.
+func explainWaiting() {
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+        guard let s = try? LineSocket.unix(path: socketPath, timeout: 2), (try? s.writeLine(SuitIPC.request(id: 1, tool: "status", args: [:], seat: seat).encoded())) != nil,
+              let r = try? JSON.parse(s.readLine()), r["text"]?.string?.contains(SuitIPC.cardIsUp) == true else { return }
+        FileHandle.standardError.write(Data("Wingsuit is showing a card on the screen and waits up to 3 minutes for someone to press Allow.\n".utf8))
+    }
+}
+
 let words: [String] = {
     var w: [String] = [], i = 1
     while i < args.count {
@@ -144,6 +153,8 @@ let words: [String] = {
     }
     return w
 }()
+
+if inside == nil, ["do", "look", "act", "open"].contains(args.first ?? "") { explainWaiting() }
 
 switch args.first {
 case _ where inside != nil, "mcp":
