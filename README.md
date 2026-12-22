@@ -115,3 +115,7 @@ Scripts/qa-restart.sh             # debug build with test hooks (uses the termin
 Scripts/qa.py ask "work out 48 x 17 in Calculator"
 APP_PID=<browser> Scripts/qa-stop-teach.py    # Stop mid-typing, then a guided walk-through
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
