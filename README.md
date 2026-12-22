@@ -87,6 +87,8 @@ so a web page can't talk its way past them.
   chat apps and terminals; every AppleScript; every shell command except ones that only look (`ls`, `df` and
   the like); opening files that can run code; choosing a file in a browser, mail or chat app; saving over a
   file. The menu can change this to every step, or to nothing.
+- It does nothing while the screen is locked, and says so. A card nobody answers closes after 3 minutes and is
+  reported as unanswered, never as a yes or as your no.
 - It never types into password fields and never reads password managers, in any mode.
 - Its own socket only answers the `claude` process it started itself. The one for agents only answers
   Wingsuit's own signed helper, and then only for agents you let in.
