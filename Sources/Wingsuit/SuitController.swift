@@ -664,7 +664,15 @@ final class SuitController {
         guard let s = last else { return ToolReply(log + "\(app.localizedName ?? "The app") can't be read right now.") }
         seen[s.pid] = s.items
         let text = log + (Outline.changes(from: before, to: s.items).map { s.header + "\n" + $0 } ?? "The screen is now:\n" + s.text)
-        return picture ? await withPicture(text, s) : ToolReply(text)
+        guard picture else { return ToolReply(text) }
+        // The text can be still while the window is still drawing. A playing video never is, so don't wait for long.
+        var glance = await Shots.glance(pid: s.pid, frame: s.windowFrame)
+        for _ in 0..<5 {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let old = glance, let new = await Shots.glance(pid: s.pid, frame: s.windowFrame), new.differs(from: old) else { break }
+            glance = new
+        }
+        return await withPicture(text, s)
     }
 
     // MARK: act
@@ -840,10 +848,17 @@ final class SuitController {
             let text = { (k: String) in step[k]?.string.flatMap { $0.isEmpty ? nil : $0 } }
             let began = Date(), patience = Patience(seconds: step["seconds"]?.double, until: text("until"), gone: text("gone"))
             var last: [OutlineItem] = [], still = Date()
+            // An app that has to be worked by picture shows its changes only there.
+            let first = seat.byPicture && shot?.pid == pid ? shot?.glance : nil
+            var glance = first
             while true {
                 try checkGoing()
-                if let now = try? await reader.on({ [reader] in try reader.snapshot(app).items }), now != last { (last, still) = (now, Date()) }
-                if patience.over(waited: -began.timeIntervalSinceNow, changed: last != seen[pid], still: -still.timeIntervalSinceNow, screen: last) { break }
+                if let now = try? await reader.on({ [reader] in try reader.snapshot(app) }) {
+                    if now.items != last { (last, still) = (now.items, Date()) }
+                    if let g = glance, let new = await Shots.glance(pid: pid, frame: now.windowFrame), new.differs(from: g) { (glance, still) = (new, Date()) }
+                }
+                let changed = last != seen[pid] || first.map { f in glance.map { $0.differs(from: f) } ?? false } ?? false
+                if patience.over(waited: -began.timeIntervalSinceNow, changed: changed, still: -still.timeIntervalSinceNow, screen: last) { break }
                 try? await Task.sleep(for: .milliseconds(patience.most > 30 ? 500 : 150))
             }
             let took = "Waited \(String(format: "%.1f", -began.timeIntervalSinceNow)) s"

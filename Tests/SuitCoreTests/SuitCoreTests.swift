@@ -235,3 +235,17 @@ func otherCommandsAsk(_ c: String) { #expect(asks(Risk.script(language: "shell",
     #expect(Patience(seconds: nil, until: "x").most == 120)
     #expect(Patience(seconds: 9999).most == 30)
 }
+
+@Test func aGlanceNoticesPanelsAndIgnoresCursors() throws {
+    let n = Glance.width * Glance.height
+    let plain = [UInt8](repeating: 40, count: n)
+    var cursor = plain, panel = plain, noise = plain
+    for y in 10..<13 { cursor[y * Glance.width + 20] = 255 }
+    for y in 10..<30 { for x in 20..<50 { panel[y * Glance.width + x] = 90 } }
+    for i in 0..<n { noise[i] = UInt8(40 + i % 5) }
+    let g = try #require(Glance(gray: plain))
+    #expect(try !#require(Glance(gray: cursor)).differs(from: g))
+    #expect(try !#require(Glance(gray: noise)).differs(from: g))
+    #expect(try #require(Glance(gray: panel)).differs(from: g))
+    #expect(Glance(gray: [1, 2]) == nil)
+}

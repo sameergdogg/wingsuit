@@ -3,6 +3,28 @@
 Numbers from the task logs of real jobs, and what they changed. Newest first. `wingsuit logs 7` prints the basics;
 the rest was worked out from the JSON lines behind it.
 
+## 2026-12-22, a 360 video editor by picture
+
+The editor below, with the screen unlocked. Most of its buttons have no name, so the text of the window says little and
+the job has to be done from screenshots.
+
+| Job | Result | Time | Cost at API prices |
+|---|---|---|---|
+| Import a clip through the file dialog and open it for editing, no hints about the layout | done, first try; checked against a separate screenshot | 52 s | $0.0038 |
+| Set the shape, trim, turn the view | stopped after 3 s: the user was using the mouse | 3 s | $0.0006 |
+| The same again | never started: nobody was there to press Allow | | |
+
+What it showed:
+
+- Working from pictures alone is possible: a clip imported and opened without one named button.
+- 29.5 of the 52 s was a single `wait`. The import had finished long before, but it only changed the picture, and a wait
+  only looked at the text. Now a wait compares small grey thumbnails (`Glance`) when the last look needed a picture, and
+  a result waits briefly for the picture to settle.
+- Handing back the mouse worked as it should.
+
+*Not measured yet: the same job with `Glance`, how many clicks miss while trimming, and whether `wait gone` sees an
+export finish.*
+
 ## 2026-12-22, second look: where the time goes
 
 The same 12 requests as below (video editing in a desktop app, a browser, Finder dialogs), Haiku 5.5.
@@ -43,9 +65,8 @@ Mac was locked and nobody was there, which turned up four faults before the firs
 | `status` | said ready | says the screen is locked, or that a card is waiting |
 | Refusals before the first step | missing from the log | counted, with how each card ended |
 
-The editing itself was done with a separate program that reads the camera's files directly. **How Wingsuit copes with
-that editor is still open.** What to look at when it runs: can it work from pictures alone, how many
-clicks miss, and does `wait gone "..."` see the export finish.
+The editing itself was done with a separate program that reads the camera's files directly. The first runs with the screen
+unlocked are above.
 
 ## 2026-12-22, first real jobs
 
