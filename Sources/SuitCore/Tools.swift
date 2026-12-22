@@ -4,6 +4,9 @@ import Foundation
 ///   → {"id": 1, "tool": "look", "args": {...}}
 ///   ← {"id": 1, "ok": true, "text": "...", "image": "<base64 jpeg>"?}  or  {"id": 1, "ok": false, "error": "..."}
 public enum SuitIPC {
+    /// Part of the status reply while the app waits for a click on Allow.
+    public static let cardIsUp = "A card is on the screen, waiting for the user to press Allow."
+
     public static func request(id: Int, tool: String, args: JSON, seat: String? = nil) -> JSON {
         var o: [String: JSON] = ["id": .number(Double(id)), "tool": .string(tool), "args": args]
         if let seat { o["seat"] = .string(seat) }

@@ -68,7 +68,7 @@ public enum RunLog {
     /// What went wrong and where the time went, most frequent first.
     public static func summary(_ events: [JSON]) -> String {
         let calls = events.filter { $0["ev"]?.string == "call" }, ends = events.filter { $0["ev"]?.string == "end" }
-        guard !calls.isEmpty || !ends.isEmpty else { return "No runs logged yet." }
+        guard events.contains(where: { ["call", "end", "card"].contains($0["ev"]?.string ?? "") }) else { return "No runs logged yet." }
         var out: [String] = []
         let ok = ends.filter { $0["ok"]?.bool == true }.count
         out.append("\(ends.count) requests, \(ok) finished normally. $\(String(format: "%.4f", ends.reduce(0) { $0 + ($1["cost"]?.double ?? 0) })) at API prices.")
@@ -78,6 +78,11 @@ public enum RunLog {
             let bad = c.filter { !failures(in: $0).isEmpty }.count
             func s(_ v: Double) -> String { String(format: "%.1f s", v / 1000) }
             out.append(tool.padding(toLength: 12, withPad: " ", startingAt: 0) + String(format: "%5d  %6d", c.count, bad) + "  \(s(ms.isEmpty ? 0 : ms[ms.count / 2]))   \(s(ms.last ?? 0))")
+        }
+        let cards = Dictionary(grouping: events.filter { $0["ev"]?.string == "card" }, by: { $0["answer"]?.string.flatMap(Answer.init) ?? .no }).mapValues(\.count)
+        if !cards.isEmpty {
+            let names: [(Answer, String)] = [(.yes, "allowed once"), (.always, "allowed always"), (.no, "declined"), (.silence, "unanswered"), (.locked, "with the screen locked")]
+            out.append("\nCards shown: " + names.compactMap { a, n in cards[a].map { "\($0) \(n)" } }.joined(separator: ", "))
         }
         let bad = calls.flatMap { c in failures(in: c).map { "\(c["app"]?.string ?? "?"): \(general($0))" } }
         if !bad.isEmpty {

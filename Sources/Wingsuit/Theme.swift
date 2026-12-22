@@ -58,6 +58,8 @@ extension View {
 /// Global coordinates: CoreGraphics (top-left of the primary display, y down) vs AppKit
 /// (bottom-left of the primary display, y up). Accessibility and CGEvent use the first.
 enum Screens {
+    static var locked: Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
+
     static var primaryHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
 
     static func appKitRect(_ cg: CGRect) -> NSRect {

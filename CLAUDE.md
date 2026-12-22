@@ -32,6 +32,8 @@ and compare. Never log typed text or window contents.
 
 ## Found the hard way
 
+- An unanswered card used to come back as "the user said no", so an agent gave up on somebody who was away. `Answer`
+  keeps silence, a locked screen and a no apart; test for `.allowed`, never for "not no".
 - A step that opens a dialog has to wait for the dialog before the next step's keys land. `settle` does that.
 - Open and Save dialogs have stable identifiers (`open-panel`, `save-panel`), so one `files` step beats ten clicks.
 - Haiku checks folders with `ls` before using a path. Asking the user about that wasted whole jobs, so `Risk.onlyLooks`

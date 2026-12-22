@@ -451,6 +451,8 @@ final class SuitController {
     private func statusText(_ s: Seat) -> String {
         let allowed = s.admitted || (s.agent.map { allowedAgents[$0.key] != nil } ?? false)
         return "Wingsuit \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev") is running. You are \(s.name)." + (allowed ? " The user has let you in." : " The user will be asked to let you in on your first call.")
+            + (Screens.locked ? " The Mac's screen is locked: nothing can be done in apps until the user unlocks it." : "")
+            + (approval == nil ? "" : " " + SuitIPC.cardIsUp)
             + (trusted ? "" : " Accessibility is off for Wingsuit: the user has to turn it on in System Settings > Privacy & Security > Accessibility.")
             + (CGPreflightScreenCaptureAccess() ? "" : " Screen Recording is off, so there are no screenshots; text works.")
     }
@@ -463,9 +465,9 @@ final class SuitController {
         let again = s.stopped
         let a = await askUser((again ? "go on using your Mac. You stopped it earlier." : "use your Mac: read windows, click and type in your apps.") + " It still asks before risky steps, and Esc twice stops it.",
                               who: who.name, remember: who.canRemember && !again)
-        guard a != .no else {
-            s.declinedAt = Date()
-            throw SuitError("The user said no to letting \(who.name) use the Mac. Don't try again unless they ask for it.")
+        if let why = a.door(who.name) {
+            if a == .no { s.declinedAt = Date() }
+            throw SuitError(why)
         }
         if a == .always { allowedAgents[who.key] = who.name }
         s.admitted = true
@@ -546,6 +548,8 @@ final class SuitController {
     }
 
     private func checkGoing() throws {
+        // Keys pressed now would land on the lock screen.
+        if Screens.locked { throw SuitError(Answer.lockedText) }
         if stopped { throw SuitError(seat.agent == nil || seat.owner != nil ? "The user stopped you. Do nothing more and say nothing more." : "The user stopped you. Tell them, and don't use the Mac again until they say so.") }
     }
 
@@ -556,14 +560,21 @@ final class SuitController {
         case .allow: return
         case .refuse(let why): throw SuitError(why)
         case .ask(let what):
-            let yes = await askUser(what, who: seat.name) != .no
+            let answer = await askUser(what, who: seat.name)
             try checkGoing()
-            guard yes else { throw SuitError("The user declined: \(what). Stop here and ask what they'd like instead.") }
+            if let why = answer.step(what) { throw SuitError(why) }
         }
     }
 
     /// Shows the Allow card and waits for a click on it. There is no key for Allow, because Claude can press keys.
     private func askUser(_ what: String, who: String, remember: Bool = false) async -> Answer {
+        let began = Date()
+        let a = Screens.locked ? .locked : await showCard(what, who: who, remember: remember)
+        RunLog.write("card", ["who": .string(who == own.name ? "you" : who), "answer": .string(a.rawValue), "ms": .number((Date().timeIntervalSince(began) * 1000).rounded())])
+        return a
+    }
+
+    private func showCard(_ what: String, who: String, remember: Bool) async -> Answer {
         answerApproval(.no)
         let opened = !bubble.isVisible
         if opened {
@@ -579,7 +590,7 @@ final class SuitController {
             approval = c
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(180))
-                if self?.model.approval?.what == what { self?.answerApproval(.no) }
+                if self?.model.approval?.what == what { self?.answerApproval(Screens.locked ? .locked : .silence) }
             }
         }
         model.status = before

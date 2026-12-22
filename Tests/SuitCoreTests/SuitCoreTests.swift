@@ -169,6 +169,22 @@ func otherCommandsAsk(_ c: String) { #expect(asks(Risk.script(language: "shell",
     #expect(RunLog.summary([call, other]).contains("2×  Notes: [n] is gone; look again"))
 }
 
+@Test func onlyAClickOnAllowIsAYes() {
+    #expect(Answer.allCases.filter(\.allowed) == [.yes, .always])
+    for a in Answer.allCases {
+        #expect((a.door("Codex") == nil) == a.allowed)
+        #expect((a.step("press Send") == nil) == a.allowed)
+    }
+    // Nobody answering is not the user saying no, and an agent has to be able to tell.
+    #expect(Answer.no.door("Codex")!.contains("said no") && !Answer.silence.door("Codex")!.contains("said no"))
+    #expect(Answer.locked.step("press Send")!.contains("locked"))
+}
+
+@Test func logsCountTheCards() throws {
+    let cards = try ["silence", "yes", "silence"].map { try JSON.parse(#"{"ev":"card","who":"Codex","answer":"\#($0)","ms":180000}"#) }
+    #expect(RunLog.summary(cards).contains("Cards shown: 1 allowed once, 2 unanswered"))
+}
+
 @Test func pickingFilesAsksWhenTheyLeaveTheMac() {
     let film = AppFacts(name: "FilmCraft", bundleID: "ai.storytold.filmcraft"), chrome = AppFacts(name: "Google Chrome", bundleID: "com.google.Chrome")
     #expect(Risk.files(["/a/v.mp4"], saving: false, exists: true, app: film, mode: .risky) == .allow)
