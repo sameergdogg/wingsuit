@@ -9,7 +9,7 @@ The same 12 requests as below (video editing in a desktop app, a browser, Finder
 
 | | |
 |---|---|
-| Requests that ran to the end | 12 of 12. That means "reported back", not "did all that was asked": in 3 of them the user turned a card down |
+| Requests that ran to the end | 12 of 12. That means "reported back", not "did all that was asked": in 4 of them the user turned a card down |
 | Cost at API prices | $0.040 in total, $0.0007 to $0.013 each |
 | Time per job | 4 to 81 s, 230 s in total |
 | ... inside Wingsuit's own steps | 134 s (58%) |
