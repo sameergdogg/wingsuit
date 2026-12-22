@@ -28,7 +28,8 @@ Menu-bar Mac app: Claude (Haiku by default) operates the Mac by voice or text. R
 ## Improving it from logs
 
 `wingsuit logs 7` first, then the JSON lines behind it. Fix what failed or was slow, then run the same job again
-and compare. Never log typed text or window contents.
+and compare. Never log typed text or window contents. Write what you measured in `docs/performance.md` (public: no
+file names, no window contents), and keep what is expected apart from what was measured.
 
 ## Found the hard way
 

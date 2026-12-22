@@ -211,3 +211,27 @@ func otherCommandsAsk(_ c: String) { #expect(asks(Risk.script(language: "shell",
         #expect(Risk.script(language: "shell", code: bad, mode: .risky) != .allow, "\(bad)")
     }
 }
+
+@Test func shortWaitsEndWhenTheScreenIsStill() {
+    let short = Patience(seconds: 1), long = Patience(seconds: 10)
+    #expect(short.over(waited: 0.3, changed: true, still: 0.3, screen: []))
+    #expect(!short.over(waited: 0.5, changed: false, still: 0.5, screen: [])) // give a slow app a moment
+    #expect(short.over(waited: 0.9, changed: false, still: 0.9, screen: []))
+    #expect(!short.over(waited: 0.9, changed: true, still: 0.1, screen: [])) // still moving
+    #expect(!long.over(waited: 9, changed: false, still: 9, screen: []))
+    #expect(long.over(waited: 4, changed: true, still: 0.6, screen: []))
+    #expect(long.over(waited: 10, changed: false, still: 10, screen: []))
+}
+
+@Test func waitsForWhatItNames() {
+    let busy = [OutlineItem(ref: 1, role: "text", label: "Exporting 40%")], done = [OutlineItem(ref: 2, role: "text", label: "", value: "Export complete")]
+    let until = Patience(seconds: 300, until: "export complete"), gone = Patience(seconds: 300, gone: "Exporting")
+    #expect(!until.over(waited: 100, changed: true, still: 50, screen: busy))
+    #expect(until.over(waited: 100, changed: true, still: 0, screen: done))
+    #expect(!gone.over(waited: 100, changed: true, still: 50, screen: busy))
+    #expect(gone.over(waited: 100, changed: true, still: 0, screen: done))
+    #expect(!gone.met([])) // a window that can't be read isn't finished
+    #expect(until.over(waited: 300, changed: true, still: 0, screen: busy) && !until.met(busy))
+    #expect(Patience(seconds: nil, until: "x").most == 120)
+    #expect(Patience(seconds: 9999).most == 30)
+}

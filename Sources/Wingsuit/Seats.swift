@@ -15,6 +15,8 @@ final class Seat {
     /// What Claude last saw of each app, to report only what changed.
     var seen: [pid_t: [OutlineItem]] = [:]
     var shot: Shot?
+    /// Its last look asked for a picture, because the text didn't show enough.
+    var byPicture = false
     var lastTyped = ""
     /// Raised by Stop. Tools refuse until the next message or a new yes, because Claude hears about the stop late.
     var stopped = false
@@ -36,6 +38,7 @@ final class Seat {
     func forget() {
         seen = [:]
         shot = nil
+        byPicture = false
         lastTyped = ""
     }
 }

@@ -635,7 +635,9 @@ final class SuitController {
         if find == nil, !whole { seen[s.pid] = s.items }
         var text = whole ? s.prose : s.text
         if let f = find, s.items.isEmpty { text = s.header + "\nNothing contains \"\(f)\"." }
-        return args["screenshot"]?.bool == true ? await withPicture(text, s) : ToolReply(text)
+        let picture = args["screenshot"]?.bool == true
+        if find == nil, !whole { seat.byPicture = picture }
+        return picture ? await withPicture(text, s) : ToolReply(text)
     }
 
     private func withPicture(_ text: String, _ s: Snapshot) async -> ToolReply {
@@ -694,7 +696,8 @@ final class SuitController {
             }
         }
         overlay.hide()
-        return try await report(done, app: app, picture: args["screenshot"]?.bool == true)
+        // Whoever needed a picture to see this app needs the next one too: send it along instead of being asked again.
+        return try await report(done, app: app, picture: args["screenshot"]?.bool ?? seat.byPicture)
     }
 
     /// Gives a step's effect time to appear before the next one lands: a dialog that is about to open would
@@ -834,16 +837,20 @@ final class SuitController {
             return "Dragged"
 
         case "wait":
-            let began = Date(), most = min(30, max(0.1, step["seconds"]?.double ?? 5))
+            let text = { (k: String) in step[k]?.string.flatMap { $0.isEmpty ? nil : $0 } }
+            let began = Date(), patience = Patience(seconds: step["seconds"]?.double, until: text("until"), gone: text("gone"))
             var last: [OutlineItem] = [], still = Date()
-            while Date().timeIntervalSince(began) < most {
+            while true {
                 try checkGoing()
-                try? await Task.sleep(for: .milliseconds(150))
-                guard let now = try? await reader.on({ [reader] in try reader.snapshot(app).items }) else { continue }
-                if now != last { (last, still) = (now, Date()) }
-                if now != seen[pid], Date().timeIntervalSince(still) > 0.6 { break }
+                if let now = try? await reader.on({ [reader] in try reader.snapshot(app).items }), now != last { (last, still) = (now, Date()) }
+                if patience.over(waited: -began.timeIntervalSinceNow, changed: last != seen[pid], still: -still.timeIntervalSinceNow, screen: last) { break }
+                try? await Task.sleep(for: .milliseconds(patience.most > 30 ? 500 : 150))
             }
-            return "Waited \(String(format: "%.1f", Date().timeIntervalSince(began))) s"
+            let took = "Waited \(String(format: "%.1f", -began.timeIntervalSinceNow)) s"
+            guard patience.met(last) else {
+                throw SuitError("\(took), but " + (text("until").map { "\"\($0)\" hasn't appeared" } ?? "\"\(text("gone") ?? "")\" is still there") + ".")
+            }
+            return took
 
         case "files":
             return try await chooseFiles(step["paths"]?.array?.compactMap(\.string) ?? [], app: app, facts: facts)

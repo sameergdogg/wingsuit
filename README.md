@@ -101,7 +101,8 @@ Claude asks for the whole page, and a picture of it when Claude asks for one. Pa
 The **task logs** (`~/Library/Application Support/Wingsuit/logs`, kept 30 days, only on this Mac) hold what was asked,
 the steps with their labels and file paths, timings and Claude's reports, which can quote what was on
 screen. Typed text and full window contents are left out.
-`wingsuit logs` sums them up: what failed and what was slow.
+`wingsuit logs` sums them up: what failed and what was slow. [docs/performance.md](docs/performance.md) has the
+measurements so far and what they changed.
 
 ## Not done yet
 
