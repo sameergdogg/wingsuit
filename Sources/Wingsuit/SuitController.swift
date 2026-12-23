@@ -642,10 +642,28 @@ final class SuitController {
 
     private func withPicture(_ text: String, _ s: Snapshot) async -> ToolReply {
         do {
+            try await unpark(s)
             let p = try await Shots.capture(pid: s.pid, frame: s.windowFrame)
             shot = p
             return ToolReply(text + "\nScreenshot: \(Int(p.size.width))×\(Int(p.size.height)) pixels; x,y count from its top-left.", jpeg: p.jpeg)
         } catch { return ToolReply(text + "\nNo screenshot: \(error)") }
+    }
+
+    /// Brings a window out of Stage Manager's strip before it is photographed, unless that would take the keyboard from
+    /// somebody who is typing.
+    private func unpark(_ s: Snapshot) async throws {
+        let now = await Shots.parked(pid: s.pid, frame: s.windowFrame)
+        guard now.state != .no, let app = NSRunningApplication(processIdentifier: s.pid) else { return }
+        guard now.state == .moving || Hands.secondsSinceUserTyped > 2 else { throw SuitError("\(s.app.name) is parked in Stage Manager's strip and the user is typing in another app. Wait a moment, then look again.") }
+        if now.state == .yes { await bringForward(app) }
+        var last = now.shown
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(100))
+            let new = await Shots.parked(pid: s.pid, frame: s.windowFrame)
+            if new.state == .no, new.shown == last { return } // it overshoots a little before it stands still
+            last = new.shown
+        }
+        throw SuitError("\(s.app.name) is parked in Stage Manager's strip and didn't come forward. Use open to bring it to the front, then look again.")
     }
 
     /// Waits for the screen to stop moving, then says what is different.

@@ -54,6 +54,12 @@ enum Shots {
         return w
     }
 
+    /// The app is only a thumbnail in Stage Manager's strip: a picture would be tiny and its x,y would mean nothing.
+    static func parked(pid: pid_t, frame: CGRect?) async -> (state: Parked, shown: CGRect) {
+        guard let f = frame, let w = try? await window(of: pid, near: f) else { return (.no, .zero) }
+        return (Parked.state(shown: (w.frame.width, w.frame.height), real: (f.width, f.height)), w.frame)
+    }
+
     static func capture(pid: pid_t, frame: CGRect?) async throws -> Shot {
         guard CGPreflightScreenCaptureAccess() else {
             CGRequestScreenCaptureAccess()

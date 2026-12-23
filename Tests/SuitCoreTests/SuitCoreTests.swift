@@ -130,6 +130,15 @@ func otherCommandsAsk(_ c: String) { #expect(asks(Risk.script(language: "shell",
     #expect(ShotSize.fit(width: 800, height: 600) == (800, 600))
 }
 
+@Test func windowsParkedInStageManager() {
+    let real = (width: 1500.0, height: 940.0)
+    #expect(Parked.state(shown: (151, 181), real: real) == .yes)
+    #expect(Parked.state(shown: (1174, 917), real: real) == .moving) // caught halfway through the animation
+    #expect(Parked.state(shown: real, real: real) == .no)
+    #expect(Parked.state(shown: (1500, 33), real: real) == .no) // a toolbar strip, not a thumbnail
+    #expect(Parked.state(shown: (0, 0), real: real) == .no)
+}
+
 @Test func descendants() {
     #expect(LineSocket.isDescendant(getpid(), of: getppid()))
     #expect(!LineSocket.isDescendant(getppid(), of: getpid()))

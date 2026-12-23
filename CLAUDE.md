@@ -35,6 +35,9 @@ file names, no window contents), and keep what is expected apart from what was m
 
 - An unanswered card used to come back as "the user said no", so an agent gave up on somebody who was away. `Answer`
   keeps silence, a locked screen and a no apart; test for `.allowed`, never for "not no".
+- With Stage Manager on, a window that isn't in use is only a thumbnail in the window list, while Accessibility gives its
+  real size. `Parked` compares the two; bring the window forward and wait until it stands still before taking a picture.
+- CoreGraphics types in `SuitCore` crash the release compiler (debug builds are fine). Pass plain numbers.
 - A step that opens a dialog has to wait for the dialog before the next step's keys land. `settle` does that.
 - Open and Save dialogs have stable identifiers (`open-panel`, `save-panel`), so one `files` step beats ten clicks.
 - Haiku checks folders with `ls` before using a path. Asking the user about that wasted whole jobs, so `Risk.onlyLooks`

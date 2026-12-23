@@ -3,6 +3,30 @@
 Numbers from the task logs of real jobs, and what they changed. Newest first. `wingsuit logs 7` prints the basics;
 the rest was worked out from the JSON lines behind it.
 
+## 2026-12-22, a video editor behind other windows
+
+A desktop video editor whose player controls have no names, so those steps have to be clicked from a picture. The Mac
+uses Stage Manager, and the user was working in a browser when the first two jobs ran. Haiku 5.5.
+
+| Job | Result | Time | Cost at API prices |
+|---|---|---|---|
+| Open a project through the file dialog | done, first try; checked in the editor | 16 s | $0.0022 |
+| Go to a timecode, export that frame with a set name, format and folder | gave up, nothing changed | 13 s | $0.0031 |
+| The same, with the editor brought to the front first | done; the picture was checked | 27 s | $0.0060 |
+| The same kind of job after the fix, starting behind another window | done; the picture was checked | 41 s | $0.0062 |
+
+What it showed:
+
+- Stage Manager keeps windows that aren't in use as thumbnails at the side. Wingsuit photographed the thumbnail, 151 by
+  181 pixels, and Haiku had nothing to click on. It said so honestly instead of guessing.
+- Now such a window is brought forward before the picture is taken, unless the user is typing in another app.
+- The first version of the fix took the picture during the animation: 656 by 633 in one of three tries. Waiting for the
+  full size still caught the overshoot, a few pixels off. Now the window also has to stand still for two readings: 6 of
+  6 tries at the full 1265 by 930.
+- A look with a picture takes about 1.2 s when the window was parked, and 0.1 s when it is in front, as before.
+- In both successful exports Haiku's first try closed the dialog too early, and it started over by itself.
+- 15 of the 41 s went to one harmless folder listing. No card was shown. *The cause isn't known yet.*
+
 ## 2026-12-22, a 360 video editor by picture
 
 The editor below, with the screen unlocked. Most of its buttons have no name, so the text of the window says little and
