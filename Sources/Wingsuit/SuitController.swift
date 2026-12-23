@@ -781,11 +781,17 @@ final class SuitController {
             let front = await bringForward(app)
             // Focus can land somewhere unexpected; look again before any key goes out.
             if (try? await reader.on { [reader] in reader.focus(of: pid).secure }) == true { throw SuitError("That is a password field. Ask the user to fill it in.") }
-            if step["replace"]?.bool == true { await Hands.key(try KeyCombo("cmd+a"), to: front ? nil : pid) }
-            let whole = await Hands.type(text, to: front ? nil : pid) { !self.stopped }
-            guard whole else { throw SuitError("stopped by the user") }
+            let replace = step["replace"]?.bool == true, to = front ? nil : pid
+            var landed = true
+            for _ in 0..<(replace ? 2 : 1) { // text that didn't arrive whole gets one more try
+                if replace { try await selectAll(pid, to: to) }
+                let whole = await Hands.type(text, to: to) { !self.stopped }
+                guard whole else { throw SuitError("stopped by the user") }
+                landed = await shows(text, pid)
+                if landed { break }
+            }
             lastTyped = text
-            return "Typed \(text.count) characters" + (label.isEmpty ? "" : " into \"\(OutlineItem.clean(label, 60))\"")
+            return "Typed \(text.count) characters" + (label.isEmpty ? "" : " into \"\(OutlineItem.clean(label, 60))\"") + (landed ? "" : ", but the field shows something else; check it")
 
         case "key":
             let k = try KeyCombo(step["keys"]?.string ?? "")
@@ -1014,6 +1020,30 @@ final class SuitController {
         let r = try await reader.on { AXUIElementPerformAction(e, kAXPressAction as CFString) }
         // Opening a menu or a dialog often times out here because the app is busy showing it.
         guard r == .success || r == .cannotComplete else { throw SuitError("the app refused the click (\(r.rawValue)); look again, or click it by x,y from a screenshot") }
+    }
+
+    /// Selects what a field holds, and waits until it is selected: a browser takes ⌘A the long way round, so it can land
+    /// after the first letters that follow and wipe them out. An empty field needs no selecting.
+    private func selectAll(_ pid: pid_t, to: pid_t?) async throws {
+        let read = { [reader] in (try? await reader.on { reader.field(of: pid) }) ?? nil }
+        if let f = await read(), f.value.isEmpty { return }
+        await Hands.key(try KeyCombo("cmd+a"), to: to)
+        for _ in 0..<12 {
+            try? await Task.sleep(for: .milliseconds(40))
+            guard let f = await read() else { return }
+            if f.selected + 1 >= f.value.utf16.count { return }
+        }
+    }
+
+    /// Whether the text arrived. Yes when the field doesn't say, or when Return may have sent it off already.
+    private func shows(_ text: String, _ pid: pid_t) async -> Bool {
+        guard !text.contains(where: { $0.isNewline || $0 == "\t" }) else { return true }
+        for _ in 0..<8 {
+            guard let f = (try? await reader.on { [reader] in reader.field(of: pid) }) ?? nil else { return true }
+            if Typed.landed(text, in: f.value) { return true }
+            try? await Task.sleep(for: .milliseconds(75))
+        }
+        return false
     }
 
     private func focus(_ c: Control, ref: Int, app: NSRunningApplication) async throws {

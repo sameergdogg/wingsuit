@@ -39,6 +39,15 @@ public enum Paths {
     }
 }
 
+public enum Typed {
+    /// Whether a field holding `value` got all of `text`. Only letters and digits count: fields add $, commas and spaces.
+    public static func landed(_ text: String, in value: String) -> Bool {
+        func bare(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let want = bare(text)
+        return want.isEmpty ? value.contains(text) : bare(value).contains(want)
+    }
+}
+
 /// Stage Manager keeps the windows you aren't using in a strip at the side. The window list then gives the size of the
 /// little thumbnail, while Accessibility still gives the window's own size.
 public enum Parked: Equatable {

@@ -48,6 +48,8 @@ file names, no window contents), and keep what is expected apart from what was m
 - Calculator keeps only the first character of a multi-character key event: type one at a time.
 - Claude may click a list open before it uses `pick`, and pressing an open list closes it. `pick` looks first. A closed web
   list still names its current choice, so one item alone isn't an open list.
+- Sending keys isn't the same as text arriving: a browser under load lost the first letters and the job reported success.
+  `type` reads the field back (`Typed.landed`) and tries once more.
 - Web pop-up options carry their name in AXValue, native ones in AXTitle.
 - Chrome reports text that is scrolled out of view as a zero-height sliver, not as off screen. A whole read has to
   accept those, or it stops at the fold without saying so.
