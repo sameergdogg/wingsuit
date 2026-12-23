@@ -35,6 +35,9 @@ they had arrived.
 A third run filled every field in 9 s, then looked for its browser by name and got another copy of it that was also
 running, so the right window went to the back. Now the copy already in use comes first.
 
+After another agent's job, the user's own bubble opened saying "Clicking…" with a stop button, although nothing was
+running. An agent's steps no longer write to that line.
+
 ## 2026-12-22, a video editor behind other windows
 
 A desktop video editor whose player controls have no names, so those steps have to be clicked from a picture. The Mac

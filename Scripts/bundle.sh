@@ -22,6 +22,7 @@ codesign --force --options runtime --entitlements Resources/Wingsuit.entitlement
 codesign --verify --strict "$APP"
 
 pkill -f "$DEST/Contents/MacOS/Wingsuit" 2>/dev/null || true
+for _ in {1..50}; do pgrep -f "$DEST/Contents/MacOS/Wingsuit" >/dev/null || break; sleep 0.1; done # open fails while the old one is still quitting
 mkdir -p "$HOME/Applications" && rm -rf "$DEST" && cp -R "$APP" "$DEST"
 mkdir -p "$HOME/.local/bin" && ln -sf "$DEST/Contents/MacOS/wingsuit-mcp" "$HOME/.local/bin/wingsuit"
 echo "installed $DEST (and the wingsuit command)"
