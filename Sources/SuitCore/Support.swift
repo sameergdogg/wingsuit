@@ -39,6 +39,19 @@ public enum Paths {
     }
 }
 
+/// Stage Manager keeps the windows you aren't using in a strip at the side. The window list then gives the size of the
+/// little thumbnail, while Accessibility still gives the window's own size.
+public enum Parked: Equatable {
+    case no, moving, yes
+
+    /// `moving` is a window on its way out of the strip: a picture taken now would be too small, and clicks would miss.
+    public static func state(shown: (width: Double, height: Double), real: (width: Double, height: Double)) -> Parked {
+        guard shown.width > 0, shown.height > 0, real.width > 0, real.height > 0 else { return .no }
+        let share = max(shown.width / real.width, shown.height / real.height)
+        return share < 0.6 ? .yes : share < 0.99 ? .moving : .no
+    }
+}
+
 /// Screenshot sizing. Coordinates Claude gives back are pixels of the image it was sent, so the image
 /// must be small enough that the API never resizes it (standard tier: 1568 px edge, 1568 visual tokens).
 public enum ShotSize {

@@ -130,6 +130,15 @@ func otherCommandsAsk(_ c: String) { #expect(asks(Risk.script(language: "shell",
     #expect(ShotSize.fit(width: 800, height: 600) == (800, 600))
 }
 
+@Test func windowsParkedInStageManager() {
+    let real = (width: 1500.0, height: 940.0)
+    #expect(Parked.state(shown: (151, 181), real: real) == .yes)
+    #expect(Parked.state(shown: (1174, 917), real: real) == .moving) // caught halfway through the animation
+    #expect(Parked.state(shown: real, real: real) == .no)
+    #expect(Parked.state(shown: (1500, 33), real: real) == .no) // a toolbar strip, not a thumbnail
+    #expect(Parked.state(shown: (0, 0), real: real) == .no)
+}
+
 @Test func descendants() {
     #expect(LineSocket.isDescendant(getpid(), of: getppid()))
     #expect(!LineSocket.isDescendant(getppid(), of: getpid()))
@@ -210,4 +219,42 @@ func otherCommandsAsk(_ c: String) { #expect(asks(Risk.script(language: "shell",
                 "ls & rm x", "FOO=1 ls", "ls $PATH", "ls ${HOME}", "ls \\; rm x", "ls (x)", "ls *(e:rm:)", "cat ~/notes", "ls ~/.ssh", "ls ~/.s\"\"sh", "ls ~/'.s'sh", "file -C -m x", "ls 'unclosed", "", ";", "ls <(rm x)", "ls |", "du -sh ~ || rm x", "ls\nrm x"] {
         #expect(Risk.script(language: "shell", code: bad, mode: .risky) != .allow, "\(bad)")
     }
+}
+
+@Test func shortWaitsEndWhenTheScreenIsStill() {
+    let short = Patience(seconds: 1), long = Patience(seconds: 10)
+    #expect(short.over(waited: 0.3, changed: true, still: 0.3, screen: []))
+    #expect(!short.over(waited: 0.5, changed: false, still: 0.5, screen: [])) // give a slow app a moment
+    #expect(short.over(waited: 0.9, changed: false, still: 0.9, screen: []))
+    #expect(!short.over(waited: 0.9, changed: true, still: 0.1, screen: [])) // still moving
+    #expect(!long.over(waited: 9, changed: false, still: 9, screen: []))
+    #expect(long.over(waited: 4, changed: true, still: 0.6, screen: []))
+    #expect(long.over(waited: 10, changed: false, still: 10, screen: []))
+}
+
+@Test func waitsForWhatItNames() {
+    let busy = [OutlineItem(ref: 1, role: "text", label: "Exporting 40%")], done = [OutlineItem(ref: 2, role: "text", label: "", value: "Export complete")]
+    let until = Patience(seconds: 300, until: "export complete"), gone = Patience(seconds: 300, gone: "Exporting")
+    #expect(!until.over(waited: 100, changed: true, still: 50, screen: busy))
+    #expect(until.over(waited: 100, changed: true, still: 0, screen: done))
+    #expect(!gone.over(waited: 100, changed: true, still: 50, screen: busy))
+    #expect(gone.over(waited: 100, changed: true, still: 0, screen: done))
+    #expect(!gone.met([])) // a window that can't be read isn't finished
+    #expect(until.over(waited: 300, changed: true, still: 0, screen: busy) && !until.met(busy))
+    #expect(Patience(seconds: nil, until: "x").most == 120)
+    #expect(Patience(seconds: 9999).most == 30)
+}
+
+@Test func aGlanceNoticesPanelsAndIgnoresCursors() throws {
+    let n = Glance.width * Glance.height
+    let plain = [UInt8](repeating: 40, count: n)
+    var cursor = plain, panel = plain, noise = plain
+    for y in 10..<13 { cursor[y * Glance.width + 20] = 255 }
+    for y in 10..<30 { for x in 20..<50 { panel[y * Glance.width + x] = 90 } }
+    for i in 0..<n { noise[i] = UInt8(40 + i % 5) }
+    let g = try #require(Glance(gray: plain))
+    #expect(try !#require(Glance(gray: cursor)).differs(from: g))
+    #expect(try !#require(Glance(gray: noise)).differs(from: g))
+    #expect(try #require(Glance(gray: panel)).differs(from: g))
+    #expect(Glance(gray: [1, 2]) == nil)
 }

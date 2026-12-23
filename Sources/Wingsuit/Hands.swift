@@ -29,6 +29,9 @@ enum Hands {
         return false
     }
 
+    /// Counts real key presses only, not the ones Wingsuit makes.
+    static var secondsSinceUserTyped: Double { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) }
+
     static func click(_ p: CGPoint, count: Int, right: Bool) async {
         let back = CGEvent(source: nil)?.location
         let down: CGEventType = right ? .rightMouseDown : .leftMouseDown, up: CGEventType = right ? .rightMouseUp : .leftMouseUp
