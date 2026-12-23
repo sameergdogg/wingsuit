@@ -800,7 +800,10 @@ final class SuitController {
             let c = try await reader.on { [reader] in try reader.current(r) }
             await ring(c.element, caption: "Choosing \(OutlineItem.clean(want, 30))")
             await bringForward(app)
-            try await press(c.element)
+            // Claude may have clicked the list open already, and pressing it again would close it. A closed web list
+            // still names its current choice, so one item alone doesn't count as open.
+            let showing = try await reader.on { [reader] in reader.openMenuItems(pid, near: c.element) }.map(\.title)
+            if showing.count < 2 { try await press(c.element) }
             var options: [String] = []
             for _ in 0..<10 {
                 try? await Task.sleep(for: .milliseconds(120))

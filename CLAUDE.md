@@ -46,6 +46,8 @@ file names, no window contents), and keep what is expected apart from what was m
 - Chrome builds its page tree only after `AXEnhancedUserInterface` is set; the call returns an error and works
   anyway. Electron wants `AXManualAccessibility`. Both need a moment, so the first read waits for the page.
 - Calculator keeps only the first character of a multi-character key event: type one at a time.
+- Claude may click a list open before it uses `pick`, and pressing an open list closes it. `pick` looks first. A closed web
+  list still names its current choice, so one item alone isn't an open list.
 - Web pop-up options carry their name in AXValue, native ones in AXTitle.
 - Chrome reports text that is scrolled out of view as a zero-height sliver, not as off screen. A whole read has to
   accept those, or it stops at the fold without saying so.
