@@ -714,7 +714,7 @@ final class SuitController {
                     let pid = try await reader.on { [reader] in try reader.current(r).pid }
                     if pid != app.processIdentifier, let other = NSRunningApplication(processIdentifier: pid) { app = other; target = other }
                 }
-                model.status = .working(Self.activity(step: step))
+                if seat.agent == nil { model.status = .working(Self.activity(step: step)) } // the bubble is about the user's own job
                 let front = try await reader.on { [reader, pid = app.processIdentifier] in reader.front(of: pid) }
                 done.append("\(i + 1). " + (try await perform(step: step, app: app)))
                 if i + 1 < steps.count { await settle(after: step, front: front, app: app) }
@@ -1237,7 +1237,7 @@ final class SuitController {
         wait = nil
         if let m = w.monitor { NSEvent.removeMonitor(m) }
         w.timer?.cancel()
-        if model.status == .waiting { model.status = .working("Thinking…") }
+        if model.status == .waiting { model.status = claude.busy ? .working("Thinking…") : .idle }
         orb.mood = claude.busy ? .thinking : .idle
         w.continuation.resume(returning: (outcome, text))
     }
