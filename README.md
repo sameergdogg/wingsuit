@@ -4,6 +4,11 @@ A small Mac app that lets Claude use your computer for you, in the spirit of Ope
 ⌃Space and say what you want, or tap it to type. Claude reads the window in front, clicks and types in
 your real apps, and shows a ring around what it is about to touch.
 
+https://github.com/user-attachments/assets/1616a04f-5e0c-4808-86e9-a9595e0afacd
+
+The app windows were recorded while Wingsuit worked. The form is made up, the terminal is drawn, and sped-up
+parts say so on screen.
+
 It runs on **Claude Haiku 5.5**, the cheapest Claude model, through your Claude Code login, so there is
 no API key. In testing, most tasks would have cost $0.0003-0.003 at API prices and took 2-12 seconds. Reading a very long page whole
 cost up to $0.008.
