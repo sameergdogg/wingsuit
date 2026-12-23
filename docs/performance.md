@@ -20,6 +20,18 @@ submit button. Haiku 5.5, on a Mac that was busy with other work.
   against 2 of 3 at 2.2 to 3.1 s before. The exact failure from the job didn't come back in those tries, so the
   double press is the likely cause, not a proven one.
 
+The same form an hour later, on a Mac under heavy load, went worse: the first field ended up with the last 12 of 20
+letters, and the report still gave the full name. A step said "Typed 20 characters" because it had sent them, not because
+they had arrived.
+
+- Likely cause: ⌘A takes a detour through the browser and can land after the first letters, which it then selects for the
+  next one to replace. It didn't come back in 20 tries with the old code, so that is a guess.
+- Now an empty field isn't selected at all, a full one is waited for, and every step checks that its text arrived. Text
+  that didn't is typed once more, and if that fails the step says so.
+- Checked on a page that swallows the first letters: swallowed once, the field came out right (2.3 s); swallowed every
+  time, the step reported it (3.0 s). On the normal form 20 of 20 were right, and a step with two fields took 2.0 s
+  against 1.8 s before.
+
 ## 2026-12-22, a video editor behind other windows
 
 A desktop video editor whose player controls have no names, so those steps have to be clicked from a picture. The Mac

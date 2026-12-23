@@ -258,3 +258,13 @@ func otherCommandsAsk(_ c: String) { #expect(asks(Risk.script(language: "shell",
     #expect(try #require(Glance(gray: panel)).differs(from: g))
     #expect(Glance(gray: [1, 2]) == nil)
 }
+
+@Test func typedTextThatLostItsStartIsNoticed() {
+    #expect(Typed.landed("Cloud Nine Skydiving", in: "Cloud Nine Skydiving"))
+    #expect(!Typed.landed("Cloud Nine Skydiving", in: "ne Skydiving"))
+    #expect(!Typed.landed("Cloud Nine Skydiving", in: ""))
+    #expect(Typed.landed("867", in: "$867.00"))
+    #expect(Typed.landed("5551234567", in: "(555) 123-4567"))
+    #expect(Typed.landed("more", in: "Some text and more"))
+    #expect(Typed.landed("!?", in: "what!?") && !Typed.landed("!?", in: "what"))
+}

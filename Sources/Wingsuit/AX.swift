@@ -420,6 +420,12 @@ final class AppReader: @unchecked Sendable {
         return (label, secure, secure ? nil : f.string(kAXSelectedTextAttribute))
     }
 
+    /// What the field in use holds and how much of it is selected. Nil when it doesn't say, and for passwords.
+    func field(of pid: pid_t) -> (value: String, selected: Int)? {
+        guard let f = appElement(pid).element(kAXFocusedUIElementAttribute), f.string(kAXSubroleAttribute) != kAXSecureTextFieldSubrole, let v = f.string(kAXValueAttribute) else { return nil }
+        return (v, (f.string(kAXSelectedTextAttribute) ?? "").utf16.count)
+    }
+
     // MARK: menu bar
 
     func menuItem(_ pid: pid_t, path: [String]) throws -> (element: AXUIElement, title: String) {
