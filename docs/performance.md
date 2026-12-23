@@ -3,6 +3,23 @@
 Numbers from the task logs of real jobs, and what they changed. Newest first. `wingsuit logs 7` prints the basics;
 the rest was worked out from the JSON lines behind it.
 
+## 2026-12-23, filling in a web form
+
+An expense form in a browser, asked for in one sentence: three text fields, a pop-up list, a choice of two, a note, a
+submit button. Haiku 5.5, on a Mac that was busy with other work.
+
+| | |
+|---|---|
+| All fields right | yes, checked in the page |
+| Time from the request to the card before submitting | about 27 s |
+| Cost at API prices | $0.0021 |
+| Nobody answered the card | it closed after 3 minutes, nothing was submitted, and the report said so |
+
+- The first `pick` in the list failed. Claude had clicked the list open one call earlier, and `pick` pressed it again.
+- Now `pick` leaves a list alone that is already open. Click, pause, then pick: right in 3 of 3 tries at 1.7 to 1.9 s,
+  against 2 of 3 at 2.2 to 3.1 s before. The exact failure from the job didn't come back in those tries, so the
+  double press is the likely cause, not a proven one.
+
 ## 2026-12-22, a video editor behind other windows
 
 A desktop video editor whose player controls have no names, so those steps have to be clicked from a picture. The Mac
