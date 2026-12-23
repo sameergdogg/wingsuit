@@ -50,6 +50,8 @@ file names, no window contents), and keep what is expected apart from what was m
   list still names its current choice, so one item alone isn't an open list.
 - Sending keys isn't the same as text arriving: a browser under load lost the first letters and the job reported success.
   `type` reads the field back (`Typed.landed`) and tries once more.
+- An app's name isn't enough to find it: asking for "Chrome" took the user's own browser instead of the test copy in use.
+  `find(app:)` tries the current app first, then the one in front.
 - Web pop-up options carry their name in AXValue, native ones in AXTitle.
 - Chrome reports text that is scrolled out of view as a zero-height sliver, not as off screen. A whole read has to
   accept those, or it stops at the fold without saying so.

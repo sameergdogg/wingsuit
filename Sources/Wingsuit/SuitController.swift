@@ -612,7 +612,10 @@ final class SuitController {
     // MARK: look
 
     private func find(app name: String) throws -> NSRunningApplication {
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited && $0.processIdentifier != getpid() }
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited && $0.processIdentifier != getpid() }
+        // Two copies of one app can run, such as browsers with separate profiles. The one in use wins, then the one in front.
+        let near = [target, Self.front].compactMap { $0?.processIdentifier }.compactMap { id in running.first { $0.processIdentifier == id } }
+        let apps = near + running
         let titles = apps.map { $0.localizedName ?? "" }
         if let i = AppReader.match(name, in: titles) ?? titles.firstIndex(where: { $0.lowercased().contains(name.lowercased()) }) { return apps[i] }
         throw SuitError("\(name) isn't running; use open to start it")
