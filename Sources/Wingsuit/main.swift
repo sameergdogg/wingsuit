@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let costLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let agentsItem = NSMenuItem(title: "Agents always allowed", action: nil, keyEquivalent: "")
+    private let phoneItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let accessItem = NSMenuItem(title: "Turn on Accessibility…", action: #selector(access), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -25,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Model", ClaudeSession.models, #selector(pickModel(_:))))
         agentsItem.submenu = NSMenu()
         menu.addItem(agentsItem)
+        phoneItem.isEnabled = false
+        menu.addItem(phoneItem)
         menu.addItem(item("Read answers aloud", #selector(toggleSpeak(_:))))
         menu.addItem(item("Open at login", #selector(toggleLogin(_:))))
         menu.addItem(item("Show task logs", #selector(showLogs)))
@@ -56,6 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         accessItem.isHidden = suit.trusted
+        let phone = suit.phone
+        phoneItem.isHidden = !phone.setUp
+        phoneItem.title = phone.trouble.map { "Not asking on your phone: \($0)" } ?? "Also asks on your phone"
         costLine.title = String(format: "This conversation: $%.4f at API prices", suit.claude.listCost)
         agentsItem.submenu?.removeAllItems()
         for (key, name) in suit.allowedAgents.sorted(by: { $0.value < $1.value }) {

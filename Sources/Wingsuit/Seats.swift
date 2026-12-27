@@ -99,3 +99,95 @@ final class Job {
                              "cost": .number(cost), "said": .string(String(text.prefix(400)))])
     }
 }
+
+/// One call from an outside agent. Normally the agent just waits for it. When the user is asked on their phone that can
+/// take an hour, so the agent is told so and comes back for the result with `task_result`.
+@MainActor
+final class AgentCall {
+    let id = String(UUID().uuidString.prefix(6)).lowercased()
+    let owner: Seat
+    /// The helper process the call came through. Once it is gone nobody is waiting any more.
+    let helper: pid_t
+    /// It has had its turn: from here on it isn't waiting behind another call.
+    var begun = false
+    /// The agent took it back.
+    var dropped = false
+    private(set) var ended: Date?
+    private(set) var result: Result<ToolReply, Error>?
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(owner: Seat, helper: pid_t) {
+        self.owner = owner
+        self.helper = helper
+    }
+
+    func finish(_ r: Result<ToolReply, Error>) {
+        result = r
+        ended = Date()
+        wake()
+    }
+
+    /// Returns when it is done, or after a moment.
+    func wait() async {
+        guard result == nil else { return }
+        await withCheckedContinuation { c in
+            waiters.append(c)
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                wake()
+            }
+        }
+    }
+
+    private func wake() {
+        let w = waiters
+        waiters = []
+        w.forEach { $0.resume() }
+    }
+}
+
+enum Testing {
+    /// A debug build started with WINGSUIT_TESTING=1 runs next to the installed copy: no hot key, and cards in the corner
+    /// that can't be clicked, instead of under the user's pointer. A higher number closes unanswered cards that many times sooner.
+    static let hurry: Double? = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["WINGSUIT_TESTING"].flatMap(Double.init)
+        #else
+        return nil
+        #endif
+    }()
+}
+
+/// A question that is up: on the screen, and with a relay also on the user's phone.
+@MainActor
+final class Question {
+    let seat: Seat
+    let what: String
+    /// The agent's call it belongs to. Nil for the user's own conversation and for jobs.
+    let call: AgentCall?
+    /// A relay is set up, so this one can take long and others wait for their turn instead of replacing it.
+    let relay: Relay?
+    var closes = Date().addingTimeInterval(patience(onPhone: false))
+    /// The relay's id for the question, while the phone has it.
+    var onPhone: String?
+    var answeredOnPhone = false
+    /// Why the phone couldn't answer this one.
+    var phoneTrouble: String?
+    var reply: CheckedContinuation<Answer, Never>?
+
+    init(seat: Seat, what: String, call: AgentCall?, relay: Relay?) {
+        self.seat = seat
+        self.what = what
+        self.call = call
+        self.relay = relay
+    }
+
+    /// How long a question nobody answers stays up. The phone may be in a pocket.
+    static func patience(onPhone: Bool) -> Double { (onPhone ? Double(Relay.minutes) * 60 : 180) / (Testing.hurry ?? 1) }
+
+    /// Whoever asked is gone, so a yes would act for nobody.
+    var orphaned: Bool {
+        func gone(_ p: pid_t) -> Bool { kill(p, 0) != 0 && errno == ESRCH }
+        return call.map { gone($0.helper) } == true || seat.agent.map { gone($0.pid) } == true
+    }
+}

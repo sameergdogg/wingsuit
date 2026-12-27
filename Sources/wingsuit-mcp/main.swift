@@ -24,6 +24,8 @@ struct Reply {
     var text: String
     var image: String?
     var failed = false
+    /// Not finished yet: the id to ask again with.
+    var held: String?
 }
 
 /// Starts the app this helper belongs to when an agent needs it and it isn't running.
@@ -46,11 +48,13 @@ func launchApp() -> Bool {
 /// One connection per call: wait_for_user can block for minutes and must not hold up the rest.
 func call(_ tool: String, _ a: JSON) -> Reply {
     func attempt() throws -> Reply {
-        let s = try LineSocket.unix(path: socketPath, timeout: 330)
+        // An agent gets an answer in time, even if it is "still waiting". The app's own Claude waits as long as the user
+        // needs: if the app goes away, the connection does too.
+        let s = try LineSocket.unix(path: socketPath, timeout: inside == nil ? 330 : 0)
         try s.writeLine(SuitIPC.request(id: 1, tool: tool, args: a, seat: seat).encoded())
         let r = try JSON.parse(try s.readLine())
         guard r["ok"]?.bool == true else { return Reply(text: r["error"]?.string ?? "unknown error", failed: true) }
-        return Reply(text: r["text"]?.string ?? "", image: r["image"]?.string)
+        return Reply(text: r["text"]?.string ?? "", image: r["image"]?.string, held: r["held"]?.string)
     }
     do { return try attempt() } catch SocketError.connect where inside == nil {
         guard launchApp() else { return Reply(text: "Wingsuit isn't running and couldn't be started. Ask the user to open it.", failed: true) }
@@ -134,18 +138,34 @@ func finish(_ r: Reply) -> Never {
     exit(r.failed ? 1 : 0)
 }
 
+/// A shell command has nobody to come back later, so it waits until the call or the job is really done.
+func whole(_ tool: String, _ a: JSON) -> Reply {
+    var r = call(tool, a)
+    while let id = r.held { r = call("task_result", ["id": .string(id)]) }
+    return r
+}
+
 func object(_ pairs: [(String, JSON?)]) -> JSON { .object(Dictionary(uniqueKeysWithValues: pairs.compactMap { k, v in v.map { (k, $0) } })) }
 
-/// What follows the command, without the options and their values.
 /// Somebody watching a terminal should know why nothing is happening.
 func explainWaiting() {
-    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
-        guard let s = try? LineSocket.unix(path: socketPath, timeout: 2), (try? s.writeLine(SuitIPC.request(id: 1, tool: "status", args: [:], seat: seat).encoded())) != nil,
-              let r = try? JSON.parse(s.readLine()), r["text"]?.string?.contains(SuitIPC.cardIsUp) == true else { return }
-        FileHandle.standardError.write(Data("Wingsuit is showing a card on the screen and waits up to 3 minutes for someone to press Allow.\n".utf8))
+    @Sendable func say(_ t: String) { FileHandle.standardError.write(Data((t + "\n").utf8)) }
+    DispatchQueue.global().async {
+        var said = false
+        for pause in [1.5, 4.5] { // putting it on the phone takes a moment
+            Thread.sleep(forTimeInterval: pause)
+            guard let s = try? LineSocket.unix(path: socketPath, timeout: 2), (try? s.writeLine(SuitIPC.request(id: 1, tool: "status", args: [:], seat: seat).encoded())) != nil,
+                  let t = try? JSON.parse(s.readLine())["text"]?.string else { return }
+            if t.contains(SuitIPC.phoneIsAsked) { return say("Wingsuit is asking on the user's phone and on the screen, and waits up to \(Relay.minutes) minutes. Keep this command running.") }
+            if t.contains(SuitIPC.cardIsUp), !said {
+                say("Wingsuit is showing a card on the screen and waits up to 3 minutes for someone to press Allow.")
+                said = true
+            }
+        }
     }
 }
 
+/// What follows the command, without the options and their values.
 let words: [String] = {
     var w: [String] = [], i = 1
     while i < args.count {
@@ -161,23 +181,19 @@ case _ where inside != nil, "mcp":
     serveMCP()
 case "do":
     guard let goal = words.first else { print(usage); exit(2) }
-    var r = call("do_task", object([("task", .string(goal)), ("app", option("--app").map(JSON.string)), ("follow_up_to", option("--follow").map(JSON.string))]))
-    while !r.failed, r.text.hasPrefix("Job "), let id = r.text.split(separator: " ").dropFirst().first, r.text.contains("is still working") {
-        r = call("task_result", ["id": .string(String(id))])
-    }
-    finish(r)
+    finish(whole("do_task", object([("task", .string(goal)), ("app", option("--app").map(JSON.string)), ("follow_up_to", option("--follow").map(JSON.string))])))
 case "look":
     let shot = option("--screenshot")
-    let r = call("look", object([("app", words.first.map(JSON.string)), ("find", option("--find").map(JSON.string)), ("menu", option("--menu").map(JSON.string)),
+    let r = whole("look", object([("app", words.first.map(JSON.string)), ("find", option("--find").map(JSON.string)), ("menu", option("--menu").map(JSON.string)),
                                  ("whole", args.contains("--whole") ? .bool(true) : nil), ("screenshot", shot == nil ? nil : .bool(true))]))
     if let shot, let i = r.image, let d = Data(base64Encoded: i) { try? d.write(to: URL(fileURLWithPath: shot)) }
     finish(r)
 case "act":
     guard let t = words.first, let steps = try? JSON.parse(t), steps.array != nil else { print("act takes a JSON list of steps\n\n" + usage); exit(2) }
-    finish(call("act", ["steps": steps]))
+    finish(whole("act", ["steps": steps]))
 case "open":
     guard let t = words.first else { print(usage); exit(2) }
-    finish(call("open", object([("target", .string(t)), ("with", option("--with").map(JSON.string))])))
+    finish(whole("open", object([("target", .string(t)), ("with", option("--with").map(JSON.string))])))
 case "status": finish(call("status", [:]))
 case "logs": print(RunLog.summary(RunLog.read(days: words.first.flatMap(Int.init) ?? 7)))
 default:

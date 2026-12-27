@@ -189,9 +189,17 @@ func otherCommandsAsk(_ c: String) { #expect(asks(Risk.script(language: "shell",
     #expect(Answer.locked.step("press Send")!.contains("locked"))
 }
 
+@Test func buttonsReadTheSameEverywhere() {
+    #expect([Answer.yes, .always, .no].map { $0.button(remember: true) } == ["Allow this time", "Always", "Don't"])
+    #expect(Answer.yes.button(remember: false) == "Allow")
+}
+
 @Test func logsCountTheCards() throws {
     let cards = try ["silence", "yes", "silence"].map { try JSON.parse(#"{"ev":"card","who":"Codex","answer":"\#($0)","ms":180000}"#) }
     #expect(RunLog.summary(cards).contains("Cards shown: 1 allowed once, 2 unanswered"))
+    #expect(!RunLog.summary(cards).contains("phone"))
+    let phone = try [#"{"ev":"card","answer":"yes","by":"phone"}"#, #"{"ev":"card","answer":"silence","phone":"the relay can't be reached"}"#].map { try JSON.parse($0) }
+    #expect(RunLog.summary(phone).contains("Answered on the phone: 1\nNo answer from the phone, 1×: the relay can't be reached"))
 }
 
 @Test func pickingFilesAsksWhenTheyLeaveTheMac() {

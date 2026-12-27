@@ -2,10 +2,27 @@ import Foundation
 
 /// The socket between `wingsuit-mcp` (started by `claude`) and the app. One JSON line each way:
 ///   → {"id": 1, "tool": "look", "args": {...}}
-///   ← {"id": 1, "ok": true, "text": "...", "image": "<base64 jpeg>"?}  or  {"id": 1, "ok": false, "error": "..."}
+///   ← {"id": 1, "ok": true, "text": "...", "image": "<base64 jpeg>"?, "held": "<id for task_result>"?}  or  {"id": 1, "ok": false, "error": "..."}
 public enum SuitIPC {
     /// Part of the status reply while the app waits for a click on Allow.
     public static let cardIsUp = "A card is on the screen, waiting for the user to press Allow."
+    /// The same while the user's phone has the question too.
+    public static let phoneIsAsked = "The user is being asked for their OK on their phone and on the screen."
+
+    /// Why an agent's call hasn't finished yet.
+    public enum Held: Sendable {
+        case card(String), turn, working
+    }
+
+    /// The reply to a call that can't answer yet. Some agents give up on a call after a minute, and the user may take an hour.
+    public static func stillWaiting(_ why: Held, id: String) -> String {
+        let next = "Call task_result with id \(id) to go on waiting, or with stop true to take it back. Don't make the same call again: that asks the user twice."
+        return switch why {
+        case .card(let what): "Still waiting for the user's OK on their phone, which can take up to \(Relay.minutes) minutes: \(OutlineItem.clean(what, 300)). That hasn't been done yet. \(next)"
+        case .turn: "Still waiting for its turn: the user hasn't answered another question on their phone yet. Nothing has been done. \(next)"
+        case .working: "Call \(id) is still working. \(next)"
+        }
+    }
 
     public static func request(id: Int, tool: String, args: JSON, seat: String? = nil) -> JSON {
         var o: [String: JSON] = ["id": .number(Double(id)), "tool": .string(tool), "args": args]
@@ -16,6 +33,7 @@ public enum SuitIPC {
     public static func ok(id: Int, _ reply: ToolReply) -> JSON {
         var o: [String: JSON] = ["id": .number(Double(id)), "ok": .bool(true), "text": .string(reply.text)]
         if let i = reply.jpeg { o["image"] = .string(i.base64EncodedString()) }
+        if let h = reply.held { o["held"] = .string(h) }
         return .object(o)
     }
 
@@ -59,7 +77,7 @@ public enum SuitIPC {
       },
       {
         "name": "task_result",
-        "description": "Wait up to 45 s for a job that is still working, or stop it.",
+        "description": "Wait up to 45 s for a job that is still working, or for a call that is still waiting for the user's OK. Or stop it.",
         "inputSchema": {
           "type": "object",
           "properties": {"id": {"type": "string"}, "stop": {"type": "boolean"}},
@@ -198,8 +216,11 @@ public enum SuitIPC {
 public struct ToolReply: Sendable {
     public var text: String
     public var jpeg: Data?
-    public init(_ text: String, jpeg: Data? = nil) {
+    /// It isn't finished: the id to ask for the rest with.
+    public var held: String?
+    public init(_ text: String, jpeg: Data? = nil, held: String? = nil) {
         self.text = text
         self.jpeg = jpeg
+        self.held = held
     }
 }

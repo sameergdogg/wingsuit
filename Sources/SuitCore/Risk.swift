@@ -23,6 +23,15 @@ public enum Answer: String, Sendable, CaseIterable {
 
     public var allowed: Bool { self == .yes || self == .always }
 
+    /// The words on its button, on the card and on the phone.
+    public func button(remember: Bool) -> String {
+        switch self {
+        case .yes: remember ? "Allow this time" : "Allow"
+        case .always: "Always"
+        default: "Don't"
+        }
+    }
+
     public static let lockedText = "The Mac's screen is locked, so nobody can press Allow and no app can be used. Tell the user, and try again once they have unlocked it."
 
     /// What to tell an agent that was not let in, or nil if it was.

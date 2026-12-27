@@ -79,10 +79,14 @@ public enum RunLog {
             func s(_ v: Double) -> String { String(format: "%.1f s", v / 1000) }
             out.append(tool.padding(toLength: 12, withPad: " ", startingAt: 0) + String(format: "%5d  %6d", c.count, bad) + "  \(s(ms.isEmpty ? 0 : ms[ms.count / 2]))   \(s(ms.last ?? 0))")
         }
-        let cards = Dictionary(grouping: events.filter { $0["ev"]?.string == "card" }, by: { $0["answer"]?.string.flatMap(Answer.init) ?? .no }).mapValues(\.count)
+        let asked = events.filter { $0["ev"]?.string == "card" }
+        let cards = Dictionary(grouping: asked, by: { $0["answer"]?.string.flatMap(Answer.init) ?? .no }).mapValues(\.count)
         if !cards.isEmpty {
             let names: [(Answer, String)] = [(.yes, "allowed once"), (.always, "allowed always"), (.no, "declined"), (.silence, "unanswered"), (.locked, "with the screen locked")]
             out.append("\nCards shown: " + names.compactMap { a, n in cards[a].map { "\($0) \(n)" } }.joined(separator: ", "))
+            let phone = asked.filter { $0["by"]?.string == "phone" }.count
+            if phone > 0 { out.append("Answered on the phone: \(phone)") }
+            for (why, c) in Dictionary(grouping: asked.compactMap { $0["phone"]?.string }, by: { $0 }).sorted(by: { $0.key < $1.key }) { out.append("No answer from the phone, \(c.count)×: \(why)") }
         }
         let bad = calls.flatMap { c in failures(in: c).map { "\(c["app"]?.string ?? "?"): \(general($0))" } }
         if !bad.isEmpty {

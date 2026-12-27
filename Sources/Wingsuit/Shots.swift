@@ -66,14 +66,28 @@ enum Shots {
             throw SuitError("Screen Recording is off for Wingsuit, so there is no picture. Work from the text, or ask the user to turn it on in System Settings > Privacy & Security > Screen Recording.")
         }
         let w = try await window(of: pid, near: frame)
-        let fit = ShotSize.fit(width: w.frame.width, height: w.frame.height)
+        let image = try await picture(of: w, fit: ShotSize.fit(width: w.frame.width, height: w.frame.height))
+        guard let jpeg = jpeg(image, 0.72) else { throw SuitError("couldn't encode the screenshot") }
+        return Shot(jpeg: jpeg, pid: pid, origin: w.frame.origin, scale: w.frame.width / CGFloat(image.width), size: CGSize(width: image.width, height: image.height), glance: shrink(image))
+    }
+    /// A small picture of the window for the user's phone: under 1 MB, and only if it can be taken without asking for anything.
+    static func small(pid: pid_t, frame: CGRect) async throws -> Data? {
+        guard CGPreflightScreenCaptureAccess(), await parked(pid: pid, frame: frame).state == .no else { return nil }
+        let w = try await window(of: pid, near: frame)
+        let image = try await picture(of: w, fit: ShotSize.fit(width: w.frame.width, height: w.frame.height, maxEdge: 1120))
+        return [0.6, 0.35, 0.15].lazy.compactMap { jpeg(image, $0) }.first { $0.count < 1_000_000 }
+    }
+
+    private static func picture(of w: SCWindow, fit: (width: Int, height: Int)) async throws -> CGImage {
         let c = SCStreamConfiguration()
         c.width = fit.width
         c.height = fit.height
         c.showsCursor = false
         c.ignoreShadowsSingleWindow = true
-        let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: c)
-        guard let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else { throw SuitError("couldn't encode the screenshot") }
-        return Shot(jpeg: jpeg, pid: pid, origin: w.frame.origin, scale: w.frame.width / CGFloat(image.width), size: CGSize(width: image.width, height: image.height), glance: shrink(image))
+        return try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: c)
+    }
+
+    private static func jpeg(_ image: CGImage, _ quality: Double) -> Data? {
+        NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: quality])
     }
 }

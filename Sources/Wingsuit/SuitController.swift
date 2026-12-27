@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SuitCore
 
 /// Wires it together: hot key → what's in front → Claude → tools → the Mac, with the bubble and the
@@ -49,8 +50,13 @@ final class SuitController {
     private var turnBegan = Date()
     private var costBefore = 0.0
     private var wait: PendingWait?
-    private var approval: CheckedContinuation<Answer, Never>?
-    private var askBegan = Date()
+    private var card: Question?
+    /// Agents' calls that were told to come back, by id.
+    private var held: [String: AgentCall] = [:]
+    /// The agent's call that the running code belongs to.
+    @TaskLocal private static var call: AgentCall?
+    /// What went wrong the last time the phone was asked.
+    private var relayTrouble: String?
     private var toolChain: Task<Void, Never>?
 
     var trusted: Bool { AXIsProcessTrusted() }
@@ -61,8 +67,11 @@ final class SuitController {
         startServer()
         interrupts.onStop = { [weak self] in self?.stopEverything(note: "Stopped.") }
         interrupts.start()
-        HotKeys.shared.register(id: 1, keyCode: 49 /* Space */, modifiers: HotKeys.control,
-                                pressed: { [weak self] in self?.askPressed() }, released: { [weak self] in self?.askReleased() })
+        bubble.panel.ignoresMouseEvents = Testing.hurry != nil
+        if Testing.hurry == nil {
+            HotKeys.shared.register(id: 1, keyCode: 49 /* Space */, modifiers: HotKeys.control,
+                                    pressed: { [weak self] in self?.askPressed() }, released: { [weak self] in self?.askReleased() })
+        }
         do { try claude.start() } catch { model.note("\(error)") }
         if !trusted { requestAccess() }
     }
@@ -134,7 +143,7 @@ final class SuitController {
     /// Stop means now: no more steps run, the pending question is a no, and Claude's turn ends.
     func stopEverything(note: String?) {
         let busyAgents = agents.values.filter(\.active), running = jobs.values.filter(\.running)
-        guard claude.busy || wait != nil || approval != nil || !busyAgents.isEmpty || !running.isEmpty else { return }
+        guard claude.busy || wait != nil || card != nil || !busyAgents.isEmpty || !running.isEmpty else { return }
         if claude.busy || wait != nil { own.stopped = true }
         // An agent has to be let in again after a stop, even one that is always allowed.
         for s in busyAgents + running.compactMap(\.seat.owner) { s.stopped = true; s.admitted = false }
@@ -186,7 +195,7 @@ final class SuitController {
         model.messages.append(.init(role: .user, text: question))
         if wait != nil { return resolveWait("user_message", text: question) }
         if claude.busy {
-            answerApproval(.no)
+            if card?.relay == nil || card?.seat === own { answerApproval(.no) } // an agent's question can stay on the phone
             own.stopped = true
             claude.interrupt()
             for _ in 0..<30 where claude.busy { try? await Task.sleep(for: .milliseconds(100)) }
@@ -348,7 +357,7 @@ final class SuitController {
             guard let pid = sock.peerPid, let who = Agents.identify(Agents.ancestors(of: pid)) else { return nil }
             return { req in
                 guard let self else { return ToolReply("") }
-                return try await self.handle(req["tool"]?.string ?? "", req["args"] ?? [:], agent: who)
+                return try await self.handle(req["tool"]?.string ?? "", req["args"] ?? [:], agent: who, helper: pid)
             }
         }
     }
@@ -414,6 +423,7 @@ final class SuitController {
         let previous = toolChain
         let work = Task { () throws -> ToolReply in
             await previous?.value
+            Self.call?.begun = true
             self.seat = s
             defer { self.seat = self.own }
             return try await body()
@@ -424,12 +434,45 @@ final class SuitController {
 
     // MARK: outside agents
 
-    private func handle(_ tool: String, _ args: JSON, agent who: AgentIdentity) async throws -> ToolReply {
+    private func handle(_ tool: String, _ args: JSON, agent who: AgentIdentity, helper: pid_t) async throws -> ToolReply {
         guard SuitIPC.agentToolNames.contains(tool) else { throw SuitError("unknown tool \(tool)") }
         agents = agents.filter { kill($0.key, 0) == 0 || $0.value.active }
         let s = agents[who.pid].flatMap { $0.agent == who ? $0 : nil } ?? Seat(id: "agent-\(who.pid)", agent: who)
         agents[who.pid] = s
         if tool == "status" { return ToolReply(statusText(s)) }
+        if tool == "task_result", let c = args["id"]?.string.flatMap({ held[$0] }), c.owner === s {
+            if args["stop"]?.bool == true {
+                c.dropped = true
+                if card?.call === c { answerApproval(.silence) }
+            }
+            return try await reply(to: c)
+        }
+        let c = AgentCall(owner: s, helper: helper)
+        Task {
+            do { c.finish(.success(try await Self.$call.withValue(c) { try await run(tool, args, for: s) })) } catch { c.finish(.failure(error)) }
+        }
+        return try await reply(to: c)
+    }
+
+    /// Waits for a call to finish. While the user is being asked on their phone it answers within a minute anyway.
+    private func reply(to c: AgentCall) async throws -> ToolReply {
+        let began = Date()
+        while true {
+            if let r = c.result { return try r.get() }
+            if Date().timeIntervalSince(began) > 45 {
+                var why: SuitIPC.Held? = held[c.id] == nil ? nil : .working
+                if let card, card.onPhone != nil { why = card.call === c ? .card("\(c.owner.name) wants to \(card.what)") : c.begun ? why : .turn }
+                if let why {
+                    held = held.filter { Date().timeIntervalSince($0.value.ended ?? Date()) < 900 }
+                    held[c.id] = c
+                    return ToolReply(SuitIPC.stillWaiting(why, id: c.id), held: c.id)
+                }
+            }
+            await c.wait()
+        }
+    }
+
+    private func run(_ tool: String, _ args: JSON, for s: Seat) async throws -> ToolReply {
         try await admit(s)
         orb.caption = s.name
         if orb.mood == .idle { orb.mood = .thinking }
@@ -452,7 +495,8 @@ final class SuitController {
         let allowed = s.admitted || (s.agent.map { allowedAgents[$0.key] != nil } ?? false)
         return "Wingsuit \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev") is running. You are \(s.name)." + (allowed ? " The user has let you in." : " The user will be asked to let you in on your first call.")
             + (Screens.locked ? " The Mac's screen is locked: nothing can be done in apps until the user unlocks it." : "")
-            + (approval == nil ? "" : " " + SuitIPC.cardIsUp)
+            + (card.map { " " + ($0.onPhone == nil ? SuitIPC.cardIsUp : SuitIPC.phoneIsAsked) } ?? "")
+            + (phone.trouble.map { " The user can't answer on their phone: \($0)." } ?? "")
             + (trusted ? "" : " Accessibility is off for Wingsuit: the user has to turn it on in System Settings > Privacy & Security > Accessibility.")
             + (CGPreflightScreenCaptureAccess() ? "" : " Screen Recording is off, so there are no screenshots; text works.")
     }
@@ -460,14 +504,16 @@ final class SuitController {
     /// The user decides which agents get in: once, for as long as the agent runs, or always.
     private func admit(_ s: Seat) async throws {
         guard let who = s.agent, !s.admitted else { return }
+        try await cardIsFree()
+        if s.admitted { return } // the card that was up let this agent in
         if s.stopped == false, !who.key.isEmpty, who.canRemember, allowedAgents[who.key] != nil { s.admitted = true; return }
         if Date().timeIntervalSince(s.declinedAt) < 60 { throw SuitError("The user said no to this. Don't try again unless they ask for it.") }
         let again = s.stopped
-        let a = await askUser((again ? "go on using your Mac. You stopped it earlier." : "use your Mac: read windows, click and type in your apps.") + " It still asks before risky steps, and Esc twice stops it.",
-                              who: who.name, remember: who.canRemember && !again)
+        let (a, card) = await askUser((again ? "go on using your Mac. You stopped it earlier." : "use your Mac: read windows, click and type in your apps.") + " It still asks before risky steps, and Esc twice stops it.",
+                                           for: s, remember: who.canRemember && !again)
         if let why = a.door(who.name) {
             if a == .no { s.declinedAt = Date() }
-            throw SuitError(why)
+            throw SuitError(why + aside(a, card))
         }
         if a == .always { allowedAgents[who.key] = who.name }
         s.admitted = true
@@ -489,12 +535,13 @@ final class SuitController {
             try? await Task.sleep(for: .seconds(2))
             guard let self, !self.agents.values.contains(where: { $0.calls > 0 || Date().timeIntervalSince($0.lastCall) < 1.8 }), !self.jobs.values.contains(where: \.running) else { return }
             self.orb.caption = nil
-            if !self.claude.busy, self.wait == nil, self.approval == nil, !self.speech.isListening { self.orb.mood = .idle }
+            if !self.claude.busy, self.wait == nil, self.card == nil, !self.speech.isListening { self.orb.mood = .idle }
         }
     }
 
     private func doTask(_ args: JSON, for s: Seat) async throws -> ToolReply {
         guard let goal = args["task"]?.string, !goal.isEmpty else { throw SuitError("task is empty") }
+        if Self.call?.dropped == true { throw SuitError(Self.takenBack) }
         if let j = jobs.values.first(where: { $0.running }) { throw SuitError("job \(j.id) is still running; wait for it with task_result, or stop it") }
         let j: Job
         if let id = args["follow_up_to"]?.string, let old = jobs[id], old.seat.owner === s { j = old } else {
@@ -506,6 +553,7 @@ final class SuitController {
             j.seat.target = try? find(app: n)
             if j.seat.target == nil { _ = try await handle("open", ["target": .string(n)], seat: j.seat) }
         }
+        Self.call?.begun = true
         let context = await contextBlock(j.seat, under: nil)
         RunLog.write("ask", ["run": .string(j.seat.id), "who": .string(s.name), "text": .string(goal), "app": .string(j.seat.target?.localizedName ?? "")])
         try j.send(context + "\n\n" + goal)
@@ -517,6 +565,7 @@ final class SuitController {
         if args["stop"]?.bool == true, j.running {
             j.seat.stopped = true
             j.claude.interrupt()
+            if card?.relay != nil, card?.seat === j.seat { answerApproval(.silence) }
         }
         return try await outcome(of: j, wait: 45)
     }
@@ -527,7 +576,13 @@ final class SuitController {
         while j.running, Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
         if j.seat.owner?.stopped == true { throw SuitError("The user stopped it. Tell them, and don't use the Mac again until they say so.") }
         let did = j.steps.isEmpty ? "" : "\nSteps: " + j.steps.suffix(30).joined(separator: " ")
-        guard let a = j.answer else { return ToolReply("Job \(j.id) is still working after \(Int(j.seconds)) s. Call task_result with this id to wait for it.\(did)") }
+        guard let a = j.answer else {
+            var asked = ""
+            if let card, card.onPhone != nil {
+                asked = card.seat === j.seat ? " It is waiting for the user's OK on their phone, which can take up to \(Relay.minutes) minutes: \(card.what)." : " The user hasn't answered another question on their phone yet, and it has to wait for that."
+            }
+            return ToolReply("Job \(j.id) is still working after \(Int(j.seconds)) s.\(asked) Call task_result with this id to wait for it.\(did)", held: j.id)
+        }
         return ToolReply((j.failed ? "It did not finish: " : "") + a + "\n(job \(j.id), \(String(format: "%.0f", j.seconds)) s, $\(String(format: "%.4f", j.cost)) at API prices)" + did)
     }
 
@@ -547,7 +602,10 @@ final class SuitController {
         }
     }
 
+    private static let takenBack = "You took this call back, so it was not done."
+
     private func checkGoing() throws {
+        if Self.call?.dropped == true { throw SuitError(Self.takenBack) }
         // Keys pressed now would land on the lock screen.
         if Screens.locked { throw SuitError(Answer.lockedText) }
         if stopped { throw SuitError(seat.agent == nil || seat.owner != nil ? "The user stopped you. Do nothing more and say nothing more." : "The user stopped you. Tell them, and don't use the Mac again until they say so.") }
@@ -555,58 +613,206 @@ final class SuitController {
 
     // MARK: approvals
 
-    private func check(_ v: Verdict) async throws {
+    /// Returns whether the yes came from the phone, and so perhaps long after the question.
+    private func check(_ v: Verdict, app: NSRunningApplication? = nil) async throws -> Bool {
         switch v {
-        case .allow: return
+        case .allow: return false
         case .refuse(let why): throw SuitError(why)
         case .ask(let what):
-            let answer = await askUser(what, who: seat.name)
+            try await cardIsFree()
             try checkGoing()
-            if let why = answer.step(what) { throw SuitError(why) }
+            let (answer, card) = await askUser(what, for: seat, app: app)
+            try checkGoing()
+            if let why = answer.step(what) { throw SuitError(why + aside(answer, card)) }
+            return card?.answeredOnPhone == true
         }
     }
 
     /// Shows the Allow card and waits for a click on it. There is no key for Allow, because Claude can press keys.
-    private func askUser(_ what: String, who: String, remember: Bool = false) async -> Answer {
+    private func askUser(_ what: String, for s: Seat, remember: Bool = false, app: NSRunningApplication? = nil) async -> (Answer, Question?) {
         let began = Date()
-        let a = Screens.locked ? .locked : await showCard(what, who: who, remember: remember)
-        RunLog.write("card", ["who": .string(who == own.name ? "you" : who), "answer": .string(a.rawValue), "ms": .number((Date().timeIntervalSince(began) * 1000).rounded())])
-        return a
+        let (a, c) = Screens.locked ? (.locked, nil) : await showCard(what, for: s, remember: remember, app: app)
+        var f: [String: JSON] = ["who": .string(s.name == own.name ? "you" : s.name), "answer": .string(a.rawValue), "ms": .number((Date().timeIntervalSince(began) * 1000).rounded())]
+        if c?.answeredOnPhone == true { f["by"] = "phone" }
+        if let t = c?.phoneTrouble { f["phone"] = .string(t) }
+        RunLog.write("card", f)
+        return (a, c)
     }
 
-    private func showCard(_ what: String, who: String, remember: Bool) async -> Answer {
+    private func aside(_ a: Answer, _ c: Question?) -> String {
+        guard a == .silence, let t = c?.phoneTrouble else { return "" }
+        return " The user couldn't answer on their phone: \(t)."
+    }
+
+    /// With a relay a question can be up for an hour, so the next one waits its turn instead of pushing it away.
+    private func cardIsFree() async throws {
+        while card?.relay != nil {
+            if Self.call?.dropped == true { throw SuitError(Self.takenBack) }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    private func showCard(_ what: String, for s: Seat, remember: Bool, app: NSRunningApplication?) async -> (Answer, Question?) {
         answerApproval(.no)
         let opened = !bubble.isVisible
         if opened {
-            anchorPoint = Screens.mouseCG
+            anchorPoint = Testing.hurry != nil ? CGPoint(x: 0, y: Screens.primaryHeight) : Screens.mouseCG
             openBubble(focus: false)
         }
+        var relay: Relay?, trouble: String?
+        switch Relay.setup() {
+        case .off: break
+        case .ready(let r): relay = r
+        case .ignored(let why): trouble = why
+        }
+        let c = Question(seat: s, what: what, call: Self.call, relay: relay)
+        c.phoneTrouble = trouble
         let before = model.status, mood = orb.mood
-        model.approval = .init(who: who, what: what, remember: remember)
+        model.approval = .init(who: s.name, what: what, remember: remember)
         model.status = .working("Waiting for your OK")
         orb.mood = .waiting
         if speakReplies && turnIsVoice { speaker.speak("OK to go ahead?") }
-        let answer = await withCheckedContinuation { (c: CheckedContinuation<Answer, Never>) in
-            approval = c
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(180))
-                if self?.model.approval?.what == what { self?.answerApproval(Screens.locked ? .locked : .silence) }
-            }
+        let answer = await withCheckedContinuation { (k: CheckedContinuation<Answer, Never>) in
+            c.reply = k
+            card = c
+            Task { await watch(c) }
+            if let relay { Task { await askPhone(c, relay, remember: remember, app: app) } }
         }
         model.status = before
         orb.mood = claude.busy ? .thinking : mood
-        if opened, who != own.name { // it only came up for this question
+        if opened, s.name != own.name { // it only came up for this question
             bubble.hide()
             orb.suppressed = false
         }
-        return answer
+        return (answer, c)
+    }
+
+    /// Closes a card nobody answers.
+    private func watch(_ c: Question) async {
+        while card === c {
+            if Date() > c.closes || c.onPhone != nil && c.orphaned { return answerApproval(Screens.locked ? .locked : .silence) }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
     }
 
     private func answerApproval(_ answer: Answer) {
-        guard let c = approval else { return }
-        approval = nil
+        guard let c = card else { return }
+        card = nil
         model.approval = nil
-        c.resume(returning: answer)
+        if let id = c.onPhone, let relay = c.relay { // answered here, so it goes away there
+            c.onPhone = nil
+            Task { await relay.cancel(id) }
+        }
+        c.reply?.resume(returning: answer)
+    }
+
+    // MARK: the user's phone
+
+    /// Whether a relay is set up, and what is wrong with it.
+    var phone: (setUp: Bool, trouble: String?) {
+        switch Relay.setup() {
+        case .off: (false, nil)
+        case .ready: (true, relayTrouble)
+        case .ignored(let why): (true, why)
+        }
+    }
+
+    /// Puts the card on the user's phone too, and listens for an answer while the card is up. Whatever goes wrong here,
+    /// the card on the screen still works.
+    private func askPhone(_ c: Question, _ relay: Relay, remember: Bool, app: NSRunningApplication?) async {
+        func lost(_ why: String) {
+            if let id = c.onPhone { Task { await relay.cancel(id) } } // a yes there would do nothing any more
+            c.onPhone = nil
+            c.phoneTrouble = why
+            c.closes = min(c.closes, Date().addingTimeInterval(Question.patience(onPhone: false)))
+        }
+        guard let ask = RelayAsk(who: c.seat.name, what: c.what, remember: remember) else { return lost("this step is too long to show there whole") }
+        let shot = await phonePicture(of: app)
+        guard card === c else { return }
+        let id: String
+        do { id = try await relay.send(ask, mac: Host.current().localizedName ?? "this Mac", shot: shot) } catch {
+            relayTrouble = (error as? SuitError)?.description ?? "the relay can't be reached"
+            return lost(relayTrouble!)
+        }
+        guard card === c else { return await relay.cancel(id) }
+        relayTrouble = nil
+        c.onPhone = id
+        c.closes = Date().addingTimeInterval(Question.patience(onPhone: true))
+        var failing: Date?
+        while card === c {
+            let began = Date()
+            do {
+                let heard = try await relay.hear(id, ask)
+                guard card === c else { return }
+                failing = nil
+                switch heard {
+                case .waiting: break
+                case .answer(let a):
+                    c.onPhone = nil
+                    c.answeredOnPhone = true
+                    return answerApproval(a)
+                case .nothing(let why):
+                    relayTrouble = why
+                    return lost(why)
+                }
+            } catch {
+                guard card === c else { return }
+                if Date().timeIntervalSince(failing ?? began) > 30 {
+                    relayTrouble = "the relay can't be reached"
+                    return lost(relayTrouble!)
+                }
+                failing = failing ?? began
+            }
+            if Date().timeIntervalSince(began) < 1 { try? await Task.sleep(for: .seconds(1)) } // it didn't wait, so don't hammer it
+        }
+    }
+
+    /// The window a step is about. No picture at all rather than a private one or one of something else.
+    private func phonePicture(of app: NSRunningApplication?) async -> Data? {
+        guard let app, CGPreflightScreenCaptureAccess(), !Risk.isOffLimits(app.bundleIdentifier ?? "") else { return nil }
+        let pid = app.processIdentifier
+        // Its frame, unless a password field has the keyboard. A web page may not tell Accessibility, but then macOS knows.
+        func window() async -> CGRect? {
+            IsSecureEventInputEnabled() ? nil : (try? await reader.on { [reader] in reader.focus(of: pid).secure ? nil : reader.appElement(pid).element(kAXFocusedWindowAttribute)?.frame }) ?? nil
+        }
+        var jpeg: Data?, done = false
+        Task {
+            if let f = await window(), let j = try? await Shots.small(pid: pid, frame: f), await window() != nil { jpeg = j }
+            done = true
+        }
+        for _ in 0..<40 where !done { try? await Task.sleep(for: .milliseconds(100)) } // the question matters more than its picture
+        return jpeg
+    }
+
+    /// What a step was about when the user was asked.
+    private struct Moment {
+        var app: NSRunningApplication
+        var facts: AppFacts
+        /// For keys: which field had the keyboard, and what was typed into it.
+        var focus: String?
+        var typed = ""
+        /// For a step on one control.
+        var ref: Int?
+        var control: Control?
+    }
+
+    /// An hour can pass before a yes from the phone, so the step only goes ahead if it would still do what was asked.
+    private func changed(since m: Moment) async -> String? {
+        let name = m.facts.name, pid = m.app.processIdentifier
+        let (facts, focus, _) = await facts(m.app)
+        func words(_ s: String) -> String { s.filter(\.isLetter) } // unread counts in a title come and go
+        if words(facts.windowTitle) != words(m.facts.windowTitle) { return "\(name) showed another window" }
+        if let r = m.ref, let c = m.control {
+            let now = try? await reader.on { [reader] in
+                _ = try reader.snapshot(m.app)
+                return try reader.current(r)
+            }
+            return now?.role == c.role && now?.label == c.label ? nil : "that control had changed"
+        }
+        guard let before = m.focus else { return nil }
+        if focus != before { return "the keyboard was somewhere else in \(name)" }
+        if !m.typed.isEmpty, let f = (try? await reader.on { [reader] in reader.field(of: pid) }) ?? nil, !Typed.landed(m.typed, in: f.value) { return "the text in \(name) had changed" }
+        return nil
     }
 
     // MARK: look
@@ -758,17 +964,26 @@ final class SuitController {
         }) ?? (AppFacts(name: name, bundleID: bundle), "", false)
     }
 
-    private func gate(_ v: Verdict) async throws {
-        if case .ask = v { defer { approvedAt = Date() }; try await check(v) } else { try await check(v) }
+    /// Returns whether the yes came from the phone.
+    @discardableResult
+    private func gate(_ v: Verdict, _ m: Moment? = nil) async throws -> Bool {
+        guard case .ask = v else { return try await check(v) }
+        defer { approvedAt = Date() }
+        guard try await check(v, app: m?.app) else { return false }
+        try await waitForQuiet(seat) // they may be typing on this Mac, with the phone next to it
+        try checkGoing()
+        if let m, let why = await changed(since: m) { throw SuitError("The user said yes, but by then \(why). It was not done. Look again before you go on.") }
+        return true
     }
 
     private func perform(step: JSON, app: NSRunningApplication) async throws -> String {
         let pid = app.processIdentifier
         if Risk.isOffLimits(app.bundleIdentifier ?? "") { throw SuitError("Wingsuit doesn't use \(app.localizedName ?? "this app"), because it holds passwords.") }
         let (facts, focusLabel, focusSecure) = await facts(app)
+        var now = Moment(app: app, facts: facts)
         switch step["do"]?.string {
         case "click":
-            return try await click(step, app: app, facts: facts)
+            return try await click(step, app: app, facts: facts, now)
 
         case "type":
             guard let text = step["text"]?.string, !text.isEmpty else { throw SuitError("type needs text") }
@@ -776,10 +991,12 @@ final class SuitController {
             if let r = step["ref"]?.int {
                 let c = try await reader.on { [reader] in try reader.current(r) }
                 (secure, label) = (c.secure, c.label)
-                try await gate(Risk.type(text, app: facts, focus: label, secure: secure, mode: mode))
+                (now.ref, now.control) = (r, c)
+                try await gate(Risk.type(text, app: facts, focus: label, secure: secure, mode: mode), now)
                 try await focus(c, ref: r, app: app)
             } else {
-                try await gate(Risk.type(text, app: facts, focus: label, secure: secure, mode: mode))
+                now.focus = focusLabel
+                try await gate(Risk.type(text, app: facts, focus: label, secure: secure, mode: mode), now)
             }
             let front = await bringForward(app)
             // Focus can land somewhere unexpected; look again before any key goes out.
@@ -798,7 +1015,8 @@ final class SuitController {
 
         case "key":
             let k = try KeyCombo(step["keys"]?.string ?? "")
-            try await gate(Risk.key(k, app: facts, focus: focusLabel, typed: lastTyped, mode: mode))
+            (now.focus, now.typed) = (focusLabel, lastTyped)
+            try await gate(Risk.key(k, app: facts, focus: focusLabel, typed: lastTyped, mode: mode), now)
             let front = await bringForward(app)
             await Hands.key(k, to: front ? nil : pid)
             if k.isReturn { lastTyped = "" }
@@ -820,7 +1038,7 @@ final class SuitController {
                 let open = try await reader.on { [reader] in reader.openMenuItems(pid, near: c.element) }
                 options = open.map(\.title)
                 guard let i = AppReader.match(want, in: options) else { continue }
-                try await gate(Risk.click(role: "menu item", label: open[i].title, app: facts, mode: mode))
+                try await gate(Risk.click(role: "menu item", label: open[i].title, app: facts, mode: mode), now)
                 try await press(open[i].element)
                 for _ in 0..<8 {
                     try? await Task.sleep(for: .milliseconds(100))
@@ -835,7 +1053,7 @@ final class SuitController {
             guard let path = step["path"]?.array?.compactMap(\.string), path.count > 1 else { throw SuitError("menu needs a path such as [\"File\", \"New\"]") }
             let item = try await reader.on { [reader] in try reader.menuItem(pid, path: path) }
             if try await reader.on({ item.element.bool(kAXEnabledAttribute) }) == false { throw SuitError("\"\(item.title)\" is disabled right now") }
-            try await gate(Risk.click(role: "menu item", label: item.title, app: facts, mode: mode))
+            try await gate(Risk.click(role: "menu item", label: item.title, app: facts, mode: mode), now)
             await bringForward(app)
             try await press(item.element)
             return "Chose \(path.joined(separator: " > "))"
@@ -866,7 +1084,7 @@ final class SuitController {
             guard let s = shot, s.pid == pid else { throw SuitError("drag needs a screenshot first: look with screenshot true") }
             guard let x = step["x"]?.double, let y = step["y"]?.double, let tx = step["to_x"]?.double, let ty = step["to_y"]?.double else { throw SuitError("drag needs x, y, to_x and to_y") }
             let a = try s.screen(x, y), b = try s.screen(tx, ty)
-            if mode == .everything { try await gate(.ask("drag \(step["what"]?.string ?? "something") in \(facts.name)")) }
+            if mode == .everything { try await gate(.ask("drag \(step["what"]?.string ?? "something") in \(facts.name)"), now) }
             await clear(a)
             await clear(b)
             await bringForward(app)
@@ -898,7 +1116,7 @@ final class SuitController {
             return took
 
         case "files":
-            return try await chooseFiles(step["paths"]?.array?.compactMap(\.string) ?? [], app: app, facts: facts)
+            return try await chooseFiles(step["paths"]?.array?.compactMap(\.string) ?? [], app: app, facts: facts, now)
 
         case "look": return "Looked; the result is below"
 
@@ -906,7 +1124,7 @@ final class SuitController {
         }
     }
 
-    private func chooseFiles(_ raw: [String], app: NSRunningApplication, facts: AppFacts) async throws -> String {
+    private func chooseFiles(_ raw: [String], app: NSRunningApplication, facts: AppFacts, _ now: Moment) async throws -> String {
         let pid = app.processIdentifier, urls = raw.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL }
         guard let one = urls.first else { throw SuitError("files needs paths") }
         let folder = one.deletingLastPathComponent(), names = urls.map(\.lastPathComponent), fm = FileManager.default
@@ -919,7 +1137,7 @@ final class SuitController {
             guard urls.count == 1 else { throw SuitError("a Save dialog takes one path") }
             guard fm.fileExists(atPath: folder.path) else { throw SuitError("there is no folder \(folder.path)") }
         } else if let missing = urls.first(where: { !fm.fileExists(atPath: $0.path) }) { throw SuitError("there is nothing at \(missing.path)") }
-        try await gate(Risk.files(urls.map(\.path), saving: p.saving, exists: fm.fileExists(atPath: one.path), app: facts, mode: mode))
+        try await gate(Risk.files(urls.map(\.path), saving: p.saving, exists: fm.fileExists(atPath: one.path), app: facts, mode: mode), now)
 
         guard await bringForward(app) else { throw SuitError("\(facts.name) wouldn't come to the front") }
         // Go to Folder: the folder for a save or several files, the file itself for one.
@@ -973,14 +1191,16 @@ final class SuitController {
 
     private static let pressable: Set<String> = ["button", "link", "menu item", "checkbox", "radio", "popup", "menu button", "disclosure", "tab", "switch", "group"]
 
-    private func click(_ step: JSON, app: NSRunningApplication, facts: AppFacts) async throws -> String {
+    private func click(_ step: JSON, app: NSRunningApplication, facts: AppFacts, _ moment: Moment) async throws -> String {
         let count = step["count"]?.int ?? 1, right = step["button"]?.string == "right"
         let pid = app.processIdentifier
         if let r = step["ref"]?.int {
             let c = try await reader.on { [reader] in try reader.current(r) }
             let live = try await reader.on { c.element.frame }
             guard live != nil || c.role == "menu item" else { throw SuitError("[\(r)] is gone; look again") }
-            if !right { try await gate(Risk.click(role: c.role, label: c.label, app: facts, mode: mode)) }
+            var now = moment
+            (now.ref, now.control) = (r, c)
+            if !right { try await gate(Risk.click(role: c.role, label: c.label, app: facts, mode: mode), now) }
             let name = c.label.isEmpty ? c.role : "\"\(OutlineItem.clean(c.label, 60))\""
             await ring(c.element, caption: c.label.isEmpty ? "Clicking" : OutlineItem.clean(c.label, 40))
             // Pressing through Accessibility works without the mouse and even in the background.
@@ -1012,7 +1232,11 @@ final class SuitController {
         let said = step["what"]?.string ?? ""
         if !right {
             let byReal = Risk.click(role: real?.role ?? "point", label: real?.label ?? "", app: facts, mode: mode)
-            try await gate(byReal == .allow ? Risk.click(role: "point", label: said, app: facts, mode: mode) : byReal)
+            if try await gate(byReal == .allow ? Risk.click(role: "point", label: said, app: facts, mode: mode) : byReal, moment) {
+                await bringForward(app)
+                try await reachable(p, pid: pid)
+                guard try await reader.on({ [reader] in reader.hit(p)?.label }) == real?.label else { throw SuitError("The user said yes, but by then something else was at that spot. It was not done. Look again before you go on.") }
+            }
         }
         await overlay.show(.init(frame: { CGRect(x: p.x - 14, y: p.y - 14, width: 28, height: 28) }, caption: said.isEmpty ? "Clicking" : OutlineItem.clean(said, 40)), flash: 0.8)
         await Hands.click(p, count: count, right: right)
@@ -1260,7 +1484,7 @@ final class SuitController {
         case "debug_close": closeBubble()
         case "debug_state":
             return ToolReply(JSON.object([
-                "status": .string("\(model.status)"), "busy": .bool(claude.busy), "approval": model.approval.map { .string($0.what) } ?? .null, "asking": .string(model.approval?.who ?? ""), "waiting": .bool(wait != nil),
+                "status": .string("\(model.status)"), "busy": .bool(claude.busy), "approval": model.approval.map { .string($0.what) } ?? .null, "phone": .bool(card?.onPhone != nil), "asking": .string(model.approval?.who ?? ""), "waiting": .bool(wait != nil),
                 "bubble": .array(Screens.cgRect(bubble.panel.frame).numbers), "ring": overlay.screenRect.map { .array($0.numbers) } ?? .null,
                 "cost": .number(claude.listCost), "messages": .array(model.messages.map { ["role": .string("\($0.role)"), "text": .string($0.text)] }),
             ]).encoded())
