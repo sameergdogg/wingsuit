@@ -52,7 +52,8 @@ final class ClaudeSession {
         guard process == nil else { return }
         guard let claude = Self.claudeURL() else { throw SuitError("can't find the claude CLI (looked in ~/.local/bin, /opt/homebrew/bin)") }
         let relay = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).deletingLastPathComponent().appendingPathComponent("wingsuit-mcp").path
-        let mcp: JSON = ["mcpServers": ["mac": ["command": .string(relay), "args": .array((["--socket", Paths.socket] + (seatID.map { ["--seat", $0] } ?? [])).map(JSON.string))]]]
+        // Claude Code gives up on a tool that is silent for 30 minutes; an OK from the user's phone can take longer.
+        let mcp: JSON = ["mcpServers": ["mac": ["command": .string(relay), "timeout": 86_400_000, "args": .array((["--socket", Paths.socket] + (seatID.map { ["--seat", $0] } ?? [])).map(JSON.string))]]]
         listCost = 0
         let p = Process()
         p.executableURL = claude

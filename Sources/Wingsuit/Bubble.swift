@@ -170,10 +170,10 @@ struct BubbleView: View {
             .frame(maxHeight: 180)
             .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Don't") { model.onApproval?(.no) }.buttonStyle(InkButton(fill: Theme.paper))
+                Button(Answer.no.button(remember: a.remember)) { model.onApproval?(.no) }.buttonStyle(InkButton(fill: Theme.paper))
                 Spacer()
-                if a.remember { Button("Always") { model.onApproval?(.always) }.buttonStyle(InkButton(fill: Theme.paper)) }
-                Button(a.remember ? "Allow this time" : "Allow") { model.onApproval?(.yes) }.buttonStyle(InkButton(fill: Theme.green))
+                if a.remember { Button(Answer.always.button(remember: true)) { model.onApproval?(.always) }.buttonStyle(InkButton(fill: Theme.paper)) }
+                Button(Answer.yes.button(remember: a.remember)) { model.onApproval?(.yes) }.buttonStyle(InkButton(fill: Theme.green))
             }
         }
         .padding(10)

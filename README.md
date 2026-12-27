@@ -65,6 +65,50 @@ tokens on clicking. `look`, `act` and `open` give an agent direct control.
 - An agent waits for a pause in your own typing before it acts. After you press Esc twice it has to be let
   in again.
 
+## Answering from somewhere else
+
+A card is no use on a Mac without a screen, or when you are out. Wingsuit can also hand each card to a small server
+on the same Mac, which shows it on your phone. The first answer counts and the other card closes. This is off
+unless you set it up, and Wingsuit doesn't come with a server or a phone app: this is what they have to do.
+
+An administrator creates `/Library/Application Support/Wingsuit/relay.json`:
+
+```json
+{ "url": "http://127.0.0.1:8420", "keyFile": "/Library/Application Support/YourServer/phone.json" }
+```
+
+`keyFile` holds the public half of a P-256 key that lives in the phone, as X9.63 in base64url without padding:
+`{ "owner": "BMhV…" }`. An agent works as you, so what you can change, it can change too. That is why Wingsuit ignores
+both files, and says so in the menu, in `wingsuit status` and in the logs, if you or everyone can write to either
+one or to any folder above it. Links don't count either. The server should run as its own user. The url has to be
+on this Mac, and Wingsuit reads both files again for every card.
+
+Every call carries the header `x-mini: 1`, which a web page can't send unless the server lets it.
+
+| Call | |
+|---|---|
+| `POST /agent/ask` | `{ agent, mac, kind: "permission", title, detail, options: [{ id, label }], faceId: true, ref, minutes: 60, shot? }`, answered with `{ id }`. `title` is at most 200 characters and `detail` 4,000 (UTF-16), and both have to reach the phone unchanged |
+| `GET /agent/ask?id=…&wait=45` | `{ state, answer? }`, as soon as there is an answer or after `wait` seconds. `state` is `waiting`, or `answered` with `answer: { choice, sig? }`. Anything else ends the question without an answer |
+| `POST /agent/ask/cancel` | `{ id }`: it was answered on the Mac, or nobody is waiting for it any more |
+
+The options are the card's own buttons: `yes`, `always` when the card has it, and `no`. **A yes only counts with the
+phone's signature**, so the server can't make one up: raw r‖s in base64url, P-256 with SHA-256, over the text
+`answer|<ref>|<choice>|<hex sha256 of title + "\n" + detail>`. `ref` is random and new for every card. The phone should
+ask for Face ID or a passcode before it signs, and sign what it shows. A no needs no signature. An answer that is
+unsigned, changed, late or for another card counts as none, and the card on the Mac still works.
+
+- With the question on the phone, a card stays up for 60 minutes instead of 3. An agent hears within a minute that its
+  call is still waiting for you, and gets the result later with `task_result`. Other cards wait their turn.
+- When the yes comes, Wingsuit checks that the window, the control or the typed text is still the one you were asked
+  about, and waits for a pause in your typing. If it changed, the step isn't done.
+- A step in an app comes with a small picture of that one window (`shot`, JPEG in base64), if Screen Recording is on.
+  There is none while a password field is in use.
+- A step too long to show whole is only asked on the Mac.
+- A locked screen still stops everything.
+
+The server sees the text and the pictures, and Wingsuit can't tell who is listening on that port. Keep the server
+running, so nothing else can take its place.
+
 ## How it works
 
 ```
@@ -92,8 +136,8 @@ so a web page can't talk its way past them.
   chat apps and terminals; every AppleScript; every shell command except ones that only look (`ls`, `df` and
   the like); opening files that can run code; choosing a file in a browser, mail or chat app; saving over a
   file. The menu can change this to every step, or to nothing.
-- It does nothing while the screen is locked, and says so. A card nobody answers closes after 3 minutes and is
-  reported as unanswered, never as a yes or as your no.
+- It does nothing while the screen is locked, and says so. A card nobody answers closes after 3 minutes (60 when it is
+  [also on your phone](#answering-from-somewhere-else)) and is reported as unanswered, never as a yes or as your no.
 - It never types into password fields and never reads password managers, in any mode.
 - Its own socket only answers the `claude` process it started itself. The one for agents only answers
   Wingsuit's own signed helper, and then only for agents you let in.
@@ -103,6 +147,7 @@ whose button says "Continue" and charges a card, would not be caught. Keep an ey
 
 **Privacy:** each request sends the front window's text to Claude, including the parts scrolled out of view when
 Claude asks for the whole page, and a picture of it when Claude asks for one. Passwords are left out.
+If you set up a server for your phone, it gets the cards and a picture of the window they are about.
 The **task logs** (`~/Library/Application Support/Wingsuit/logs`, kept 30 days, only on this Mac) hold what was asked,
 the steps with their labels and file paths, timings and Claude's reports, which can quote what was on
 screen. Typed text and full window contents are left out.

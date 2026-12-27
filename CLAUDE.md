@@ -4,11 +4,12 @@ Menu-bar Mac app: Claude (Haiku by default) operates the Mac by voice or text. R
 
 - `Sources/SuitCore`: AppKit-free and tested. `Risk` (what needs a yes), `Tools` (the MCP catalog Claude
   sees), `Outline`, `Keys`, `Support`, `LineSocket`, `JSON`,
-  `Agents` (who is calling, from code signatures), `RunLog` (task logs).
+  `Agents` (who is calling, from code signatures), `RunLog` (task logs), `Relay` (cards on the user's phone: the question,
+  the signature check, the server), `AdminOnly` (files an agent can't change).
 - `Sources/wingsuit-mcp`: one binary, three jobs. `--socket` is the relay that the app's own `claude` starts;
   `wingsuit mcp` is the MCP server for other agents; the rest is the shell command (`do`, `look`, `act`, `logs`).
 - `Sources/Wingsuit`: `SuitController` (turns, tools, approvals), `Seats` (one per caller; `Job` is a
-  handed-over task), `FilePanel` (Open and Save dialogs), `AX` (reads windows, hands out refs),
+  handed-over task, `AgentCall` one call, `Question` the card that is up), `FilePanel` (Open and Save dialogs), `AX` (reads windows, hands out refs),
   `Hands` (mouse and keyboard, watches for the user), `Shots`, `ClaudeSession`, `Bubble`,
   `PointerOverlay`, `Orb`, `SpeechIO`, `Hotkeys`, `SuitPrompt`.
 
@@ -16,13 +17,22 @@ Menu-bar Mac app: Claude (Haiku by default) operates the Mac by voice or text. R
 
 - **Approvals live in code, never in the prompt.** A change to what Claude can do needs a matching rule and
   test in `Risk`. Allow has no keyboard shortcut on purpose: Claude can press keys.
+- A yes from the relay counts only with the phone's signature over exactly the text and `ref` that were sent. The key and the
+  settings have to pass `AdminOnly`: an agent runs as the user, so anything the user can write proves nothing. A new way to
+  answer needs a test in `RelayTests` for each way to fake it.
 - Two sockets. `suit.sock` must keep refusing callers the app didn't start (`peerIsDescendant`). `agents.sock`
   must keep refusing anything but our own signed helper (`peerIsHelper`), and every agent goes through
   `admit`. Agents never get `run_script`. Test hooks stay inside `#if DEBUG`.
 - Every synthetic event goes through `Hands.post`, which marks it, or Esc-Esc and take-over detection break.
+- Without `relay.json` nothing may behave differently. With it a card can be up for an hour, so whatever waits on one has
+  to cope: agents get `stillWaiting` and come back with `task_result`, cards queue in `cardIsFree`, and `changed(since:)`
+  checks the step is still the one that was approved.
 - Accessibility calls block: run them with `reader.on { }`, never on the main thread.
 - Test on throwaway windows (Calculator, a new TextEdit document, Chrome with `--user-data-dir`), one
   window at a time. The user's own windows hold private things: don't read them or capture the full screen.
+- To test a relay next to the installed app, run the debug build with `WINGSUIT_RELAY=<relay.json>`,
+  `WINGSUIT_RELAY_ANY_OWNER=1` (skips the ownership rule), `WINGSUIT_TESTING=1` (no hot key, cards in the corner; 60 makes an
+  hour a minute) and `CFFIXED_USER_HOME=<short folder>` (its own sockets and logs). All but the last only work in debug builds.
 - `Scripts/bundle.sh` signs with the Developer ID so macOS keeps the permissions across rebuilds.
 
 ## Improving it from logs
@@ -33,6 +43,8 @@ file names, no window contents), and keep what is expected apart from what was m
 
 ## Found the hard way
 
+- Claude Code ends an MCP tool call that is silent for 30 minutes, whatever the tool says. `ClaudeSession` sets the server's
+  `timeout`, or a job would lose its step while the question is still on the phone.
 - An unanswered card used to come back as "the user said no", so an agent gave up on somebody who was away. `Answer`
   keeps silence, a locked screen and a no apart; test for `.allowed`, never for "not no".
 - With Stage Manager on, a window that isn't in use is only a thumbnail in the window list, while Accessibility gives its
