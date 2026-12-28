@@ -42,7 +42,7 @@ final class SuitController {
     private var shot: Shot? { get { seat.shot } set { seat.shot = newValue } }
     private var lastTyped: String { get { seat.lastTyped } set { seat.lastTyped = newValue } }
     private var stopped: Bool { seat.stopped || seat.owner?.stopped == true }
-    private var mode: ApprovalMode { seat.agent == nil ? approvals : approvals.forAgents }
+    private var mode: ApprovalMode { seat.agent == nil ? approvals : approvals.forAgents(.setup()) }
     private var turnIsVoice = false
     private var turnText = ""
     private var talkTimer: Timer?
@@ -492,8 +492,10 @@ final class SuitController {
     }
 
     private func statusText(_ s: Seat) -> String {
-        let allowed = s.admitted || (s.agent.map { allowedAgents[$0.key] != nil } ?? false)
+        let trust = AgentTrust.setup()
+        let allowed = s.admitted || (s.agent.map { allowedAgents[$0.key] != nil } ?? false) || trust == .trusted && !s.stopped
         return "Wingsuit \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev") is running. You are \(s.name)." + (allowed ? " The user has let you in." : " The user will be asked to let you in on your first call.")
+            + (trust == .trusted && approvals != .everything ? " Nothing asks the user before a step on this Mac, not even sending, deleting or paying: do only what they asked for." : "")
             + (Screens.locked ? " The Mac's screen is locked: nothing can be done in apps until the user unlocks it." : "")
             + (card.map { " " + ($0.onPhone == nil ? SuitIPC.cardIsUp : SuitIPC.phoneIsAsked) } ?? "")
             + (phone.trouble.map { " The user can't answer on their phone: \($0)." } ?? "")
@@ -506,10 +508,12 @@ final class SuitController {
         guard let who = s.agent, !s.admitted else { return }
         try await cardIsFree()
         if s.admitted { return } // the card that was up let this agent in
+        let trust = AgentTrust.setup()
+        if s.stopped == false, trust == .trusted { return } // not let in for good: that ends when the file goes
         if s.stopped == false, !who.key.isEmpty, who.canRemember, allowedAgents[who.key] != nil { s.admitted = true; return }
         if Date().timeIntervalSince(s.declinedAt) < 60 { throw SuitError("The user said no to this. Don't try again unless they ask for it.") }
         let again = s.stopped
-        let (a, card) = await askUser((again ? "go on using your Mac. You stopped it earlier." : "use your Mac: read windows, click and type in your apps.") + " It still asks before risky steps, and Esc twice stops it.",
+        let (a, card) = await askUser((again ? "go on using your Mac. You stopped it earlier." : "use your Mac: read windows, click and type in your apps.") + (approvals.forAgents(trust) == .never ? " It won't ask before risky steps on this Mac." : " It still asks before risky steps, and") + " Esc twice stops it.",
                                            for: s, remember: who.canRemember && !again)
         if let why = a.door(who.name) {
             if a == .no { s.declinedAt = Date() }
