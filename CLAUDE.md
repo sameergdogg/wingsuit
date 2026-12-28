@@ -17,7 +17,7 @@ Menu-bar Mac app: Claude (Haiku by default) operates the Mac by voice or text. R
 
 - **Approvals live in code, never in the prompt.** A change to what Claude can do needs a matching rule and
   test in `Risk`. Allow has no keyboard shortcut on purpose: Claude can press keys.
-- A yes from the relay counts only with the phone's signature over exactly the text and `ref` that were sent. The key and the
+- A yes from the relay counts only with the signature of the phone, or of its companion in `keyFile`, over exactly the text and `ref` that were sent. The key and the
   settings have to pass `AdminOnly`: an agent runs as the user, so anything the user can write proves nothing. A new way to
   answer needs a test in `RelayTests` for each way to fake it.
 - Agents work without questions only with `agents.json` (`AgentTrust`), which has to pass `AdminOnly` too. Never add another way
