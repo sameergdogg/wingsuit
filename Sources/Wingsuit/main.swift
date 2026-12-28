@@ -64,6 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         phoneItem.title = phone.trouble.map { "Not asking on your phone: \($0)" } ?? "Also asks on your phone"
         costLine.title = String(format: "This conversation: $%.4f at API prices", suit.claude.listCost)
         agentsItem.submenu?.removeAllItems()
+        switch AgentTrust.setup() {
+        case .asks: break
+        case .trusted: agentsItem.submenu?.addItem(NSMenuItem(title: suit.approvals == .everything ? "An administrator trusts all agents, but “Every step” still asks" : "All agents work without asking (set by an administrator)", action: nil, keyEquivalent: ""))
+        case .ignored(let why): agentsItem.submenu?.addItem(NSMenuItem(title: "agents.json is ignored: \(why)", action: nil, keyEquivalent: ""))
+        }
         for (key, name) in suit.allowedAgents.sorted(by: { $0.value < $1.value }) {
             let i = item("\(name): stop allowing", #selector(forgetAgent(_:)))
             i.representedObject = key

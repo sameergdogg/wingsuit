@@ -61,9 +61,28 @@ tokens on clicking. `look`, `act` and `open` give an agent direct control.
 - The first time an agent calls, a card names it (from its code signature, not from what it says) and asks
   whether to let it in: don't, this time, or always. The menu lists the ones you always allow.
 - Agents get the same Allow cards for risky steps, and at least the "risky" level even if you turned cards
-  off for yourself. They can't run scripts themselves, and a job that wants one asks you, unless it only looks.
+  off for yourself, unless an administrator [trusts them](#a-mac-that-belongs-to-its-agents). They can't run scripts themselves, and a job that wants one asks you, unless it only looks.
 - An agent waits for a pause in your own typing before it acts. After you press Esc twice it has to be let
   in again.
+
+## A Mac that belongs to its agents
+
+On a Mac that only agents use, nobody may be there to press Allow. An administrator can switch the questions off for
+every agent on that Mac, with `/Library/Application Support/Wingsuit/agents.json`:
+
+```json
+{ "ask": "never" }
+```
+
+**Think twice.** Any agent, and any program that starts the `wingsuit` command, can then click, send, delete, pay and run
+commands in every app you are signed in to, without a question. That includes an agent that a website or an email has
+tricked. Nobody has to let agents in any more either.
+
+- Wingsuit ignores the file, and says so in the menu, if you could change it without an administrator's password. An agent
+  works as you, so it could otherwise write the file itself.
+- Password fields stay closed, a locked screen stops everything, and after Esc twice an agent has to be let in again.
+- "Every step" in the menu still asks about every step, agents included.
+- Take the file away and agents ask again from their next step.
 
 ## Answering from somewhere else
 

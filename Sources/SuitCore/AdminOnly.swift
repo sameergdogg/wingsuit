@@ -24,9 +24,48 @@ public enum AdminOnly {
         return nil
     }
 
+    /// Settings from such a file. `anyOwner` names the variable that skips the ownership rule in debug builds.
+    static func read(_ path: String, anyOwner: String) throws -> JSON {
+        var why = problem(path)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment[anyOwner] == "1" { why = nil }
+        #endif
+        if let why { throw SuitError(why) }
+        guard let f = FileHandle(forReadingAtPath: path), let d = try? f.read(upToCount: 65536), let j = try? JSON.parse(d) else { throw SuitError("\(path) can't be read") }
+        return j
+    }
+
     /// Asks the system, which also knows about groups and access lists: write or add, delete, delete what is inside,
     /// change its permissions, take it over. Each on its own, because asking for several at once means all of them.
     static func canChange(_ path: String) -> Bool {
         [W_OK, _WRITE_OK, _APPEND_OK, _DELETE_OK, _RMFILE_OK, _WPERM_OK, _CHOWN_OK].contains { access(path, $0) == 0 }
+    }
+}
+
+/// Whether agents have to ask on this Mac. They do, unless an administrator wrote otherwise: the menu's own settings are
+/// in the user's reach, so an agent could turn its questions off there.
+public enum AgentTrust: Equatable, Sendable {
+    case asks, trusted
+    /// The file is there but can't be trusted or understood, so agents ask.
+    case ignored(String)
+
+    public static let settings = "/Library/Application Support/Wingsuit/agents.json"
+
+    /// Read again for every step, so taking the file away works at once.
+    public static func setup() -> AgentTrust {
+        var path = settings
+        #if DEBUG
+        path = ProcessInfo.processInfo.environment["WINGSUIT_AGENTS"] ?? path
+        #endif
+        return setup(path)
+    }
+
+    static func setup(_ path: String) -> AgentTrust {
+        var s = stat()
+        if lstat(path, &s) != 0, errno == ENOENT { return .asks }
+        do {
+            guard try AdminOnly.read(path, anyOwner: "WINGSUIT_AGENTS_ANY_OWNER")["ask"]?.string == "never" else { throw SuitError("it has to say { \"ask\": \"never\" }") }
+            return .trusted
+        } catch { return .ignored("\(error)") }
     }
 }

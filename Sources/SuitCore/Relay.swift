@@ -108,15 +108,7 @@ public struct Relay: Sendable {
         } catch { return .ignored("\(error)") }
     }
 
-    private static func read(_ path: String) throws -> JSON {
-        var why = AdminOnly.problem(path)
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["WINGSUIT_RELAY_ANY_OWNER"] == "1" { why = nil }
-        #endif
-        if let why { throw SuitError(why) }
-        guard let f = FileHandle(forReadingAtPath: path), let d = try? f.read(upToCount: 65536), let j = try? JSON.parse(d) else { throw SuitError("\(path) can't be read") }
-        return j
-    }
+    private static func read(_ path: String) throws -> JSON { try AdminOnly.read(path, anyOwner: "WINGSUIT_RELAY_ANY_OWNER") }
 
     static func place(_ j: JSON) throws -> (url: URL, keyFile: String) {
         guard let raw = j["url"]?.string, let c = URLComponents(string: raw), let url = c.url, ["http", "https"].contains(c.scheme?.lowercased()), c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,

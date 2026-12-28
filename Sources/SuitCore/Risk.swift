@@ -4,8 +4,9 @@ import Foundation
 public enum ApprovalMode: String, CaseIterable, Sendable {
     case risky, everything, never
 
-    /// "Nothing" is the user's choice for what they ask Wingsuit themselves. An outside agent still has to ask.
-    public var forAgents: ApprovalMode { self == .never ? .risky : self }
+    /// "Nothing" is the user's choice for what they ask Wingsuit themselves. An outside agent still has to ask, unless an
+    /// administrator trusts the agents on this Mac. "Every step" holds for agents either way.
+    public func forAgents(_ trust: AgentTrust) -> ApprovalMode { self == .everything ? self : trust == .trusted ? .never : .risky }
 }
 
 public enum Verdict: Equatable, Sendable {

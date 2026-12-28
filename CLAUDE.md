@@ -5,7 +5,7 @@ Menu-bar Mac app: Claude (Haiku by default) operates the Mac by voice or text. R
 - `Sources/SuitCore`: AppKit-free and tested. `Risk` (what needs a yes), `Tools` (the MCP catalog Claude
   sees), `Outline`, `Keys`, `Support`, `LineSocket`, `JSON`,
   `Agents` (who is calling, from code signatures), `RunLog` (task logs), `Relay` (cards on the user's phone: the question,
-  the signature check, the server), `AdminOnly` (files an agent can't change).
+  the signature check, the server), `AdminOnly` (files an agent can't change, and `AgentTrust`, which is one).
 - `Sources/wingsuit-mcp`: one binary, three jobs. `--socket` is the relay that the app's own `claude` starts;
   `wingsuit mcp` is the MCP server for other agents; the rest is the shell command (`do`, `look`, `act`, `logs`).
 - `Sources/Wingsuit`: `SuitController` (turns, tools, approvals), `Seats` (one per caller; `Job` is a
@@ -20,6 +20,9 @@ Menu-bar Mac app: Claude (Haiku by default) operates the Mac by voice or text. R
 - A yes from the relay counts only with the phone's signature over exactly the text and `ref` that were sent. The key and the
   settings have to pass `AdminOnly`: an agent runs as the user, so anything the user can write proves nothing. A new way to
   answer needs a test in `RelayTests` for each way to fake it.
+- Agents work without questions only with `agents.json` (`AgentTrust`), which has to pass `AdminOnly` too. Never add another way
+  to switch their questions off: not in the menu, not in the user's settings, not in a tool. To try it in a debug build:
+  `WINGSUIT_AGENTS=<agents.json>` and `WINGSUIT_AGENTS_ANY_OWNER=1`.
 - Two sockets. `suit.sock` must keep refusing callers the app didn't start (`peerIsDescendant`). `agents.sock`
   must keep refusing anything but our own signed helper (`peerIsHelper`), and every agent goes through
   `admit`. Agents never get `run_script`. Test hooks stay inside `#if DEBUG`.

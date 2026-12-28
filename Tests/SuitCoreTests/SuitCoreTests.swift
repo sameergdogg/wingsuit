@@ -162,8 +162,11 @@ func otherCommandsAsk(_ c: String) { #expect(asks(Risk.script(language: "shell",
 }
 
 @Test func agentsAlwaysAskAndHaveNoShell() {
-    #expect(ApprovalMode.never.forAgents == .risky)
-    #expect(ApprovalMode.everything.forAgents == .everything)
+    for t in [AgentTrust.asks, .ignored("why")] {
+        #expect(ApprovalMode.never.forAgents(t) == .risky)
+        #expect(ApprovalMode.risky.forAgents(t) == .risky)
+        #expect(ApprovalMode.everything.forAgents(t) == .everything)
+    }
     #expect(!SuitIPC.agentToolNames.contains("run_script"))
     #expect(SuitIPC.agentToolNames.isSuperset(of: ["do_task", "task_result", "status", "look", "act", "open"]))
 }
