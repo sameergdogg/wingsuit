@@ -97,7 +97,8 @@ An administrator creates `/Library/Application Support/Wingsuit/relay.json`:
 ```
 
 `keyFile` holds the public half of a P-256 key that lives in the phone, as X9.63 in base64url without padding:
-`{ "owner": "BMhV…" }`. An agent works as you, so what you can change, it can change too. That is why Wingsuit ignores
+`{ "owner": "BMhV…" }`. If you also answer on a second device, add `"companion": { "owner": "…" }` with its key: a
+yes from either one counts. An agent works as you, so what you can change, it can change too. That is why Wingsuit ignores
 both files, and says so in the menu, in `wingsuit status` and in the logs, if you or everyone can write to either
 one or to any folder above it. Links don't count either. The server should run as its own user. The url has to be
 on this Mac, and Wingsuit reads both files again for every card.

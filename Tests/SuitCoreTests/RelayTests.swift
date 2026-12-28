@@ -39,10 +39,10 @@ private func isNothing(_ h: RelayAsk.Heard) -> Bool { if case .nothing = h { ret
 
 @Test func onlyThePhonesSignatureMakesAYes() throws {
     let a = try #require(RelayAsk(who: "Codex", what: "use your Mac", remember: true)), owner = phone.publicKey
-    #expect(a.hear(answered("yes", try sign(a.signed(.yes))), owner: owner) == .answer(.yes))
-    #expect(a.hear(answered("always", try sign(a.signed(.always))), owner: owner) == .answer(.always))
-    #expect(a.hear(answered("no"), owner: owner) == .answer(.no))
-    #expect(a.hear(["state": "waiting"], owner: owner) == .waiting)
+    #expect(a.hear(answered("yes", try sign(a.signed(.yes))), owners: [owner]) == .answer(.yes))
+    #expect(a.hear(answered("always", try sign(a.signed(.always))), owners: [owner]) == .answer(.always))
+    #expect(a.hear(answered("no"), owners: [owner]) == .answer(.no))
+    #expect(a.hear(["state": "waiting"], owners: [owner]) == .waiting)
 
     let good = try sign(a.signed(.yes))
     var bad = [answered("yes"), answered("yes", ""), answered("yes", "nonsense!"), answered("yes", String(good.dropLast())), answered("yes", good + "AA"), answered("yes", good + "=")]
@@ -53,12 +53,12 @@ private func isNothing(_ h: RelayAsk.Heard) -> Bool { if case .nothing = h { ret
     bad.append(answered("yes", try sign(RelayAsk(ref: a.ref, title: "Codex wants to delete your mail", detail: a.detail, remember: true).signed(.yes))))
     bad.append(answered("yes", try sign(RelayAsk(ref: a.ref, title: a.title, detail: "and more", remember: true).signed(.yes))))
     bad += [answered("reply", good), answered("silence"), answered("YES", good), ["state": "answered"], ["state": "done", "answer": ["choice": "yes", "sig": .string(good)]], ["state": "expired"], ["state": "cancelled"], [:], .null, "yes"]
-    for b in bad { #expect(isNothing(a.hear(b, owner: owner)), "\(b)") }
+    for b in bad { #expect(isNothing(a.hear(b, owners: [owner])), "\(b)") }
 }
 
 @Test func alwaysHasToBeOffered() throws {
     let a = try #require(RelayAsk(who: "Codex", what: "click “Send” in Mail", remember: false))
-    #expect(isNothing(a.hear(answered("always", try sign(a.signed(.always))), owner: phone.publicKey)))
+    #expect(isNothing(a.hear(answered("always", try sign(a.signed(.always))), owners: [phone.publicKey])))
 }
 
 /// Made with WebCrypto in Node, so both ends agree on every byte.
@@ -67,7 +67,22 @@ private func isNothing(_ h: RelayAsk.Heard) -> Bool { if case .nothing = h { ret
     let sig = "6ICNC-u0MQRtPSlcabRsjhwLZ7A36PyJazoN4HKdqVtFDKM_sDqDAAJoIa1Sp-XVuqQaokR7LQJJOUjdlIQxpQ"
     let a = RelayAsk(ref: "q3Zt-example_ref", title: "Codex wants to click “Send” in Mail", detail: "première ligne\n第二行", remember: false)
     #expect(a.signed(.yes) == "answer|q3Zt-example_ref|yes|057dd6591dc7aa472e971b18a572d049978cac65dc9be80375f03a90a7ff4ac4")
-    #expect(a.hear(answered("yes", sig), owner: owner) == .answer(.yes))
+    #expect(a.hear(answered("yes", sig), owners: [owner]) == .answer(.yes))
+}
+
+/// The user's own Mac can answer as well as the phone, with a key of its own.
+@Test func aSecondDeviceCanAnswerToo() throws {
+    let mac = P256.Signing.PrivateKey(), a = try #require(RelayAsk(who: "Codex", what: "click “Send” in Mail", remember: false))
+    func file(_ k: P256.Signing.PrivateKey) -> JSON { ["owner": .string(Relay.base64url(k.publicKey.x963Representation))] }
+    let sig = Relay.base64url(try mac.signature(for: Data(a.signed(.yes).utf8)).rawRepresentation)
+    guard case .object(var both) = file(phone) else { return }
+    #expect(isNothing(a.hear(answered("yes", sig), owners: try Relay.keys(.object(both)))))
+    both["companion"] = file(mac)
+    let owners = try Relay.keys(.object(both))
+    #expect(owners.count == 2 && a.hear(answered("yes", sig), owners: owners) == .answer(.yes))
+    #expect(a.hear(answered("yes", try sign(a.signed(.yes))), owners: owners) == .answer(.yes))
+    both["companion"] = ["owner": "AAAA"]
+    #expect(throws: SuitError.self) { try Relay.keys(.object(both)) }
 }
 
 @Test func theRelayIsOnThisMac() throws {

@@ -57,15 +57,15 @@ public struct RelayAsk: Sendable, Equatable {
         case nothing(String)
     }
 
-    /// Reads the server's reply. The server is never believed about a yes: only the phone's own signature makes one.
-    func hear(_ reply: JSON, owner: P256.Signing.PublicKey) -> Heard {
+    /// Reads the server's reply. The server is never believed about a yes: only a signature by one of the user's own devices makes one.
+    func hear(_ reply: JSON, owners: [P256.Signing.PublicKey]) -> Heard {
         switch reply["state"]?.string {
         case "waiting", "working": return .waiting
         case "answered":
             guard let choice = reply["answer"]?["choice"]?.string.flatMap(Answer.init), options.contains(choice) else { return .nothing("the relay sent an answer the card didn't offer") }
             if choice == .no { return .answer(.no) }
             guard let raw = reply["answer"]?["sig"]?.string.flatMap(Relay.unbase64url), let sig = try? P256.Signing.ECDSASignature(rawRepresentation: raw),
-                owner.isValidSignature(sig, for: Data(signed(choice).utf8)) else { return .nothing("the relay said yes without the phone's signature for this step") }
+                owners.contains(where: { $0.isValidSignature(sig, for: Data(signed(choice).utf8)) }) else { return .nothing("the relay said yes without the phone's signature for this step") }
             return .answer(choice)
         case let other: return .nothing("the relay closed the question (\(OutlineItem.clean(other ?? "no state", 40)))")
         }
@@ -86,7 +86,7 @@ public struct Relay: Sendable {
     public static let minutes = 60
 
     let url: URL
-    let owner: P256.Signing.PublicKey
+    let owners: [P256.Signing.PublicKey]
 
     public enum Setup: Sendable {
         case off, ready(Relay)
@@ -104,7 +104,7 @@ public struct Relay: Sendable {
         if lstat(path, &s) != 0, errno == ENOENT { return .off }
         do {
             let (url, keyFile) = try place(read(path))
-            return .ready(Relay(url: url, owner: try key(read(keyFile))))
+            return .ready(Relay(url: url, owners: try keys(read(keyFile))))
         } catch { return .ignored("\(error)") }
     }
 
@@ -115,6 +115,12 @@ public struct Relay: Sendable {
             ["127.0.0.1", "localhost", "::1", "[::1]"].contains(c.host?.lowercased()) else { throw SuitError("the relay's url has to be http or https on this Mac, such as http://127.0.0.1:8420") }
         guard let file = j["keyFile"]?.string else { throw SuitError("the relay's settings name no keyFile") }
         return (url, file)
+    }
+
+    /// The phone's key, and the one of a second device if the file names one. A second key that can't be read is an error:
+    /// leaving it out quietly would make that device's answers fail for no reason anyone can see.
+    static func keys(_ j: JSON) throws -> [P256.Signing.PublicKey] {
+        try [key(j)] + (j["companion"].map { [try key($0)] } ?? [])
     }
 
     static func key(_ j: JSON) throws -> P256.Signing.PublicKey {
@@ -171,7 +177,7 @@ public struct Relay: Sendable {
         let (status, reply) = try await call("GET", "agent/ask", query: [.init(name: "id", value: id), .init(name: "wait", value: "45")], timeout: 60)
         if status == 404 { return .nothing("the relay no longer knows the question") }
         guard status == 200 else { throw SuitError("the relay answered with status \(status)") }
-        return ask.hear(reply, owner: owner)
+        return ask.hear(reply, owners: owners)
     }
 
     /// Takes the question off the phone.
